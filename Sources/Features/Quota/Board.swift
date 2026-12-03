@@ -68,19 +68,48 @@ struct CardState {
 
     @Published var dailyUsage: DailyUsage?
     @Published var usageError: String?
-    private var readingUsage = false
+    @Published var history: [UsageHistoryRow] = []
+    @Published var historyError: String?
+    @Published var readingUsage = false
 
     func refreshDailyUsage() {
         guard !readingUsage else { return }
         readingUsage = true
         Task {
-            defer { readingUsage = false }
+            let now = Date()
+            defer {
+                readingUsage = false
+                if !Calendar.current.isDateInToday(now) { refreshDailyUsage() }
+            }
             do {
-                dailyUsage = try await Task.detached(priority: .utility) { try DailyUsage.read() }.value
+                let events = try await Task.detached(priority: .utility) {
+                    var reader = LocalUsage(now: now, home: FileManager.default.homeDirectoryForCurrentUser,
+                                            environment: ProcessInfo.processInfo.environment)
+                    return try reader.readEvents()
+                }.value
+                dailyUsage = DailyUsage.aggregate(events.values.map(\.usage))
                 usageError = nil
+                do {
+                    history = try await Task.detached(priority: .utility) {
+                        let database = try UsageDatabase()
+                        try database.save(events)
+                        return try database.history()
+                    }.value
+                    dailyUsage = DailyUsage.aggregate(history.filter { Calendar.current.isDate($0.day, inSameDayAs: now) }.map(\.usage))
+                    history = try await Task.detached(priority: .utility) {
+                        let database = try UsageDatabase()
+                        try database.catchUp(before: Calendar.current.startOfDay(for: now))
+                        return try database.history()
+                    }.value
+                    historyError = nil
+                } catch { historyError = (error as? QueryError)?.text ?? "历史用量保存或补录失败" }
             } catch {
                 dailyUsage = nil
                 usageError = (error as? QueryError)?.text ?? "读取失败"
+                historyError = "本次用量读取失败，显示已保存的记录"
+                if let saved = try? await Task.detached(priority: .utility, operation: { try UsageDatabase().history() }).value {
+                    history = saved
+                }
             }
         }
     }

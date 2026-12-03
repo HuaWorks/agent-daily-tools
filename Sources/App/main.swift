@@ -11,6 +11,7 @@ enum DailyToolsApp {
 
 @MainActor final class AppDelegate: NSObject, NSApplicationDelegate {
     let board = Board()
+    private var statisticsWindow: NSWindow?
     var panel: NSPanel!
     var host: NSHostingView<DailyToolsPanel>!
     var item: NSStatusItem!
@@ -40,7 +41,7 @@ enum DailyToolsApp {
         panel.isMovableByWindowBackground = true
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         panel.level = UserDefaults.standard.object(forKey: "floating") as? Bool == false ? .normal : .floating
-        host = NSHostingView(rootView: DailyToolsPanel(board: board))
+        host = NSHostingView(rootView: DailyToolsPanel(board: board, showStatistics: { [weak self] in self?.showStatistics() }))
         panel.contentView = host
         resize()
         panel.setFrameAutosaveName("QuotaBoard")
@@ -53,6 +54,7 @@ enum DailyToolsApp {
         showing = menu.addItem(withTitle: "隐藏面板", action: #selector(toggle), keyEquivalent: "")
         pin = menu.addItem(withTitle: "浮在其他窗口上方", action: #selector(togglePin), keyEquivalent: "")
         pin.state = panel.level == .floating ? .on : .off
+        menu.addItem(withTitle: "用量统计…", action: #selector(showStatistics), keyEquivalent: "")
         menu.addItem(withTitle: "立即刷新", action: #selector(refresh), keyEquivalent: "r")
 #if canImport(Sparkle)
         menu.addItem(.separator())
@@ -69,6 +71,20 @@ enum DailyToolsApp {
         NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(refresh), name: NSWorkspace.didWakeNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(dayChanged), name: .NSCalendarDayChanged, object: nil)
         board.refresh()
+    }
+    @objc func showStatistics() {
+        if statisticsWindow == nil {
+            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 680, height: 520),
+                                  styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
+            window.title = "用量统计"
+            window.isReleasedWhenClosed = false
+            window.contentView = NSHostingView(rootView: UsageStatisticsView(board: board))
+            window.setContentSize(NSSize(width: 680, height: 520))
+            window.center()
+            statisticsWindow = window
+        }
+        statisticsWindow?.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
     }
     @objc func dayChanged() { board.refreshDailyUsage() }
     private func showOnPreferredScreen(useDefaultPosition: Bool = false) {

@@ -1,6 +1,7 @@
 import Foundation
 
-struct ModelUsage {
+struct ModelUsage: Identifiable {
+    var id: String { model }
     let model: String
     let total: Int64
     let cacheRead: Int64
@@ -47,9 +48,19 @@ struct DailyUsage {
         return number + (useMillions ? "M" : "K")
     }
 
+    static func aggregate(_ usages: [ModelUsage]) -> DailyUsage {
+        let groups = Dictionary(grouping: usages, by: \.model)
+        var models: [ModelUsage] = groups.map { model, rows in
+            ModelUsage(model: model, total: rows.reduce(0) { $0 + $1.total },
+                       cacheRead: rows.reduce(0) { $0 + $1.cacheRead })
+        }
+        models.sort { $0.total == $1.total ? $0.model < $1.model : $0.total > $1.total }
+        return DailyUsage(models: models)
+    }
+
     static func read(at now: Date = Date(), home: URL = FileManager.default.homeDirectoryForCurrentUser,
                      environment: [String: String] = ProcessInfo.processInfo.environment) throws -> DailyUsage {
         var collector = LocalUsage(now: now, home: home, environment: environment)
-        return try collector.read()
+        return try aggregate(collector.readEvents().values.map(\.usage))
     }
 }

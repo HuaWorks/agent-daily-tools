@@ -1,6 +1,11 @@
 import Foundation
 import SQLite3
 
+struct UsageEvent {
+    let date: Date
+    let usage: ModelUsage
+}
+
 struct LocalUsage {
     let now: Date
     let home: URL
@@ -8,13 +13,13 @@ struct LocalUsage {
     private let start: Date
     private let iso = ISO8601DateFormatter()
     private let fractional = ISO8601DateFormatter()
-    private var records: [String: ModelUsage] = [:]
+    private var records: [String: UsageEvent] = [:]
 
-    init(now: Date, home: URL, environment: [String: String]) {
+    init(now: Date, since: Date? = nil, home: URL, environment: [String: String]) {
         self.now = now
         self.home = home
         self.environment = environment
-        start = Calendar.current.startOfDay(for: now)
+        start = since ?? Calendar.current.startOfDay(for: now)
         fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
     }
 
@@ -29,9 +34,9 @@ struct LocalUsage {
         return nil
     }
 
-    private func today(_ raw: Any?) -> Bool {
-        guard let time = date(raw) else { return false }
-        return start <= time && time <= now
+    private func includedDate(_ raw: Any?) -> Date? {
+        guard let time = date(raw), start <= time && time <= now else { return nil }
+        return time
     }
 
     private func files(_ root: URL, matching: (String) -> Bool) throws -> [URL] {
@@ -55,14 +60,14 @@ struct LocalUsage {
         return candidates
     }
 
-    private mutating func record(_ id: String, model: String?, total: Int64, cache: Int64 = 0) {
+    private mutating func record(_ id: String, at date: Date, model: String?, total: Int64, cache: Int64 = 0) {
         guard let model, !model.isEmpty, total > 0, cache >= 0, cache <= total else { return }
         // Replayed / streamed messages may carry an earlier, partial count for the same response.
-        if let old = records[id], old.total >= total { return }
-        records[id] = ModelUsage(model: model, total: total, cacheRead: cache)
+        if let old = records[id]?.usage, old.total > total || (old.total == total && old.cacheRead >= cache) { return }
+        records[id] = UsageEvent(date: date, usage: ModelUsage(model: model, total: total, cacheRead: cache))
     }
 
-    mutating func read() throws -> DailyUsage {
+    mutating func readEvents() throws -> [String: UsageEvent] {
         let codex = directory("CODEX_HOME", ".codex")
         for subdir in ["sessions", "archived_sessions"] {
             for file in try files(codex.appendingPathComponent(subdir), matching: {
@@ -80,13 +85,7 @@ struct LocalUsage {
         for client in ["mimocode", "opencode"] {
             try readMessages(dataHome.appendingPathComponent("\(client)/\(client).db"))
         }
-        let groups = Dictionary(grouping: records.values, by: \.model)
-        var models: [ModelUsage] = groups.map { model, rows in
-            ModelUsage(model: model, total: rows.reduce(0) { $0 + $1.total },
-                       cacheRead: rows.reduce(0) { $0 + $1.cacheRead })
-        }
-        models.sort { $0.total == $1.total ? $0.model < $1.model : $0.total > $1.total }
-        return DailyUsage(models: models)
+        return records
     }
 
     private mutating func readCodex(_ file: URL) throws {
@@ -105,12 +104,12 @@ struct LocalUsage {
                 model = p["model"] as? String ?? model
             case "turn_context": model = p["model"] as? String ?? model
             case "token_usage_record":
-                guard today(obj["timestamp"]), let u = p["usage"] as? Object,
+                guard let stamp = includedDate(obj["timestamp"]), let u = p["usage"] as? Object,
                       let total = u["total_tokens"] as? Int64 else { return }
                 let cumulative = (p["thread_token_usage"] as? Object)?["total_tokens"] as? Int64
                 if let cumulative { explicit.insert(cumulative) }
                 let id = p["response_id"] as? String ?? "\(session)/\(cumulative ?? total)/\(obj["timestamp"] ?? "")"
-                record("codex/" + id, model: p["model"] as? String ?? model ?? "Codex", total: total,
+                record("codex/" + id, at: stamp, model: p["model"] as? String ?? model ?? "Codex", total: total,
                        cache: u["cached_input_tokens"] as? Int64 ?? 0)
             case "event_msg":
                 guard p["type"] as? String == "token_count", let info = p["info"] as? Object,
@@ -123,8 +122,9 @@ struct LocalUsage {
             default: break
             }
         }
-        for (sum, row) in legacy where !explicit.contains(sum) && today(row.0) {
-            record("legacy/\(row.0)/\(sum)/\(row.2)", model: row.1 ?? "Codex", total: row.2, cache: row.3)
+        for (sum, row) in legacy where !explicit.contains(sum) {
+            guard let stamp = includedDate(row.0) else { continue }
+            record("legacy/\(row.0)/\(sum)/\(row.2)", at: stamp, model: row.1 ?? "Codex", total: row.2, cache: row.3)
         }
     }
 
@@ -132,12 +132,12 @@ struct LocalUsage {
         let marker = Data("\"usage\"".utf8)
         try readUsageLines(file) { line in
             guard line.range(of: marker) != nil, let x = try? JSONSerialization.jsonObject(with: line) as? Object,
-                  x["type"] as? String == "assistant", today(x["timestamp"]),
+                  x["type"] as? String == "assistant", let stamp = includedDate(x["timestamp"]),
                   let message = x["message"] as? Object, let u = message["usage"] as? Object,
                   let id = message["id"] as? String ?? x["requestId"] as? String else { return }
             let cache = u["cache_read_input_tokens"] as? Int64 ?? 0
             let total = ["input_tokens", "output_tokens", "cache_creation_input_tokens"].reduce(cache) { $0 + (u[$1] as? Int64 ?? 0) }
-            record("claude/" + id, model: message["model"] as? String, total: total, cache: cache)
+            record("claude/" + id, at: stamp, model: message["model"] as? String, total: total, cache: cache)
         }
     }
 
@@ -148,10 +148,10 @@ struct LocalUsage {
             guard line.range(of: context) != nil || line.range(of: assistant) != nil,
                   let x = try? JSONSerialization.jsonObject(with: line) as? Object, let data = x["data"] as? Object else { return }
             if x["type"] as? String == "request/context" { model = data["model"] as? String; return }
-            guard today(x["time"]), let u = data["usage"] as? Object, let total = u["totalTokens"] as? Int64 else { return }
+            guard let stamp = includedDate(x["time"]), let u = data["usage"] as? Object, let total = u["totalTokens"] as? Int64 else { return }
             let message = data["message"] as? Object
             let fallback = "\(file.deletingLastPathComponent().lastPathComponent)/\(x["seq"] ?? "")"
-            record("dsh/" + (message?["id"] as? String ?? fallback), model: model, total: total,
+            record("dsh/" + (message?["id"] as? String ?? fallback), at: stamp, model: model, total: total,
                    cache: u["cacheReadTokens"] as? Int64 ?? 0)
         }
     }
@@ -160,18 +160,19 @@ struct LocalUsage {
         guard let root = try JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? Object,
               let turns = root["turns"] as? [Object] else { return }
         let session = root["sessionId"] as? String ?? file.deletingLastPathComponent().lastPathComponent
-        for (index, turn) in turns.enumerated() where today(turn["endedAt"]) {
+        for (index, turn) in turns.enumerated() {
+            guard let stamp = includedDate(turn["endedAt"]) else { continue }
             guard let total = turn["totalTokens"] as? Int64 else { continue }
             let id = "grok/\(session)/\(turn["turn"] ?? index)"
             let byModel = turn["modelUsage"] as? Object ?? [:]
             let counts = byModel.compactMapValues { ($0 as? Object)?["totalTokens"] as? Int64 }
             if !counts.isEmpty, counts.count == byModel.count, counts.values.allSatisfy({ $0 >= 0 }),
                counts.values.reduce(0, +) == total {
-                for (name, count) in counts { record(id + "/" + name, model: name, total: count) }
+                for (name, count) in counts { record(id + "/" + name, at: stamp, model: name, total: count) }
             } else {
                 // Keep a mixed-model turn under Grok when the file only contains a turn total.
                 let model = byModel.count > 1 ? "Grok" : byModel.keys.first ?? turn["primaryModelId"] as? String ?? "Grok"
-                record(id, model: model, total: total, cache: turn["cachedInputTokens"] as? Int64 ?? 0)
+                record(id, at: stamp, model: model, total: total, cache: turn["cachedInputTokens"] as? Int64 ?? 0)
             }
         }
     }
@@ -184,7 +185,7 @@ struct LocalUsage {
         guard sqlite3_open_v2(file.path, &db, SQLITE_OPEN_READONLY, nil) == SQLITE_OK else { throw error }
         sqlite3_busy_timeout(db, 1000)
         let sql = """
-            SELECT id, json_extract(data,'$.modelID'), json_extract(data,'$.tokens')
+            SELECT id, json_extract(data,'$.modelID'), json_extract(data,'$.tokens'), time_created
             FROM message WHERE time_created BETWEEN ? AND ? AND json_valid(data)
                AND json_extract(data,'$.role') = 'assistant'
             """
@@ -201,7 +202,8 @@ struct LocalUsage {
                 let read = cache["read"] as? Int64 ?? 0
                 let components = ["input", "output", "reasoning"].reduce(read) { $0 + (u[$1] as? Int64 ?? 0) }
                 let total = u["total"] as? Int64 ?? components + (cache["write"] as? Int64 ?? 0)
-                record("message/" + String(cString: id), model: String(cString: model), total: total, cache: read)
+                let stamp = Date(timeIntervalSince1970: Double(sqlite3_column_int64(stmt, 3)) / 1000)
+                record("message/" + String(cString: id), at: stamp, model: String(cString: model), total: total, cache: read)
             }
             code = sqlite3_step(stmt)
         }

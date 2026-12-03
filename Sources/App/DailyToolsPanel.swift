@@ -2,6 +2,7 @@ import SwiftUI
 
 struct DailyToolsPanel: View {
     @ObservedObject var board: Board
+    let showStatistics: () -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 9) {
@@ -16,6 +17,9 @@ struct DailyToolsPanel: View {
                 if !board.layout.isEmpty && board.layout.count < Service.allCases.count {
                     AddServiceMenu(board: board)
                 }
+                Button(action: showStatistics) {
+                    Image(systemName: "chart.bar").frame(width: 24, height: 24).contentShape(Rectangle())
+                }.buttonStyle(.plain).help("用量统计").accessibilityLabel("用量统计")
                 Button(action: board.refresh) {
                     Image(systemName: "arrow.clockwise").frame(width: 24, height: 24).contentShape(Rectangle())
                 }.buttonStyle(.plain).help("立即查询").accessibilityLabel("立即查询额度")
