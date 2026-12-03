@@ -78,7 +78,7 @@ except Exception as exc:
                     if entry.startswith("numpy.libs/msvcp140-") and entry.endswith(".dll"):
                         out.writestr("runtime/msvcp140.dll", data)
         out.writestr("runtime/python314._pth", "python314.zip\n.\n")
-        for name in ("panel", "usage", "quota", "launcher"):
+        for name in ("panel", "usage", "quota", "launcher", "updater"):
             out.write(ROOT / f"windows/{name}.py", f"runtime/{name}.py")
         out.write(helper, "runtime/usage-core.exe")
         out.write(notices, "licenses/usage-core.txt")

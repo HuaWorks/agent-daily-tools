@@ -9,7 +9,10 @@ import wx.adv
 
 import launcher
 import quota
+import updater
 from usage import SERVICES, compact, read_report
+
+QUOTA_SERVICES = (*SERVICES[:-1], "Antigravity", "MiMo")
 
 TITLE = "Agent Daily Tools"
 DATA = Path(os.environ["LOCALAPPDATA"]) / TITLE
@@ -97,9 +100,16 @@ class Tray(wx.adv.TaskBarIcon):
 
     def CreatePopupMenu(self):
         menu = wx.Menu()
-        for label, fn in (("显示面板", self.frame.restore), ("用量统计", self.frame.statistics), ("退出", self.frame.quit)):
+        for label, fn in (("显示面板", self.frame.restore), ("用量统计", self.frame.statistics), ("检查更新…", self.frame.check_update)):
             item = menu.Append(wx.ID_ANY, label)
             menu.Bind(wx.EVT_MENU, lambda _, action=fn: action(), item)
+        if self.frame.updater:
+            automatic = menu.AppendCheckItem(wx.ID_ANY, "自动检查更新")
+            automatic.Check(self.frame.prefs.get("automaticUpdates", True))
+            menu.Bind(wx.EVT_MENU, lambda event: self.frame.set_automatic(event.IsChecked()), automatic)
+        menu.AppendSeparator()
+        quit_item = menu.Append(wx.ID_ANY, "退出")
+        menu.Bind(wx.EVT_MENU, lambda _: self.frame.quit(), quit_item)
         return menu
 
 
@@ -107,7 +117,7 @@ class Board(wx.Frame):
     def __init__(self, offline=False):
         super().__init__(None, title=TITLE, style=wx.DEFAULT_FRAME_STYLE & ~wx.MAXIMIZE_BOX)
         self.prefs = quota.read_json(PREFS)
-        self.order = list(dict.fromkeys(s for s in self.prefs.get("services", SERVICES[:-1]) if s in SERVICES))
+        self.order = list(dict.fromkeys(s for s in self.prefs.get("services", QUOTA_SERVICES[:-1]) if s in QUOTA_SERVICES))
         self.paths = self.prefs.get("paths", {})
         self.small = self.prefs.get("collapsed", False)
         self.SetWindowStyleFlag(self.GetWindowStyleFlag() | wx.STAY_ON_TOP)
@@ -123,7 +133,7 @@ class Board(wx.Frame):
         layout = wx.BoxSizer(wx.VERTICAL)
         tools = wx.BoxSizer(wx.HORIZONTAL)
         for name in launcher.TOOLS:
-            control = button(panel, {"Claude Code":"Cl", "Codex":"Cx", "DeepSeek Harness":"DS", "Cursor":"Cu"}[name],
+            control = button(panel, {"Claude Code":"Cl", "Codex":"Cx", "DeepSeek Harness":"DS", "Cursor":"Cu", "Antigravity":"Ag"}[name],
                              lambda n=name: self.activate(n))
             control.SetMinSize((48, 33))
             control.SetToolTip(name + " · 点击切换，右键选择程序")
@@ -146,6 +156,8 @@ class Board(wx.Frame):
         actions.Add(self.collapse)
         layout.Add(actions, 0, wx.EXPAND | wx.ALL, 10)
         panel.SetSizer(layout)
+        self.updater = None
+        self.update_error = ""
         self.tray = Tray(self)
         self.Bind(wx.EVT_CLOSE, self.on_close)
         self.refresh_timer = wx.Timer(self)
@@ -253,7 +265,7 @@ class Board(wx.Frame):
             self.save()
             self.render()
             self.query(name)
-        self.menu([(n, lambda name=n: append(name)) for n in SERVICES if n not in self.order]
+        self.menu([(n, lambda name=n: append(name)) for n in QUOTA_SERVICES if n not in self.order]
                   or [("所有卡片均已显示", lambda: None)])
 
     def choose(self, name):
@@ -347,6 +359,30 @@ class Board(wx.Frame):
         self.stats.Show()
         self.stats.Raise()
 
+    def start_updater(self):
+        try:
+            self.updater = updater.installed_updater(
+                lambda: wx.CallAfter(self.quit), lambda: not self.closing and "usage" not in self.jobs,
+                self.prefs.get("automaticUpdates", True))
+        except (OSError, ValueError, KeyError, AttributeError, TypeError):
+            self.update_error = "更新组件无法启动，请重新安装 Windows 安装版。"
+
+    def check_update(self):
+        if self.updater:
+            self.updater.check()
+        elif self.update_error:
+            wx.MessageBox(self.update_error, TITLE, wx.OK | wx.ICON_ERROR, self)
+        else:
+            answer = wx.MessageBox("便携版可手动下载新版。要打开发布页获取支持自动更新的安装版吗？",
+                                   TITLE, wx.YES_NO | wx.ICON_QUESTION, self)
+            if answer == wx.YES:
+                wx.LaunchDefaultBrowser(updater.RELEASES)
+
+    def set_automatic(self, enabled):
+        self.updater.set_automatic(enabled)
+        self.prefs["automaticUpdates"] = enabled
+        self.save()
+
     def on_close(self, event):
         if event.CanVeto() and not self.closing and self.tray.IsIconInstalled():
             self.save()
@@ -362,6 +398,9 @@ class Board(wx.Frame):
         self.save()
         self.tools_timer.Stop()
         self.refresh_timer.Stop()
+        if self.updater:
+            self.updater.close()
+            self.updater = None
         self.tray.RemoveIcon()
         self.tray.Destroy()
         self.Destroy()
@@ -379,7 +418,11 @@ def main(smoke=False):
         return
     frame = Board(offline=smoke)
     frame.Show()
+    if not smoke:
+        frame.start_updater()
     if smoke:
+        with frame.tray.CreatePopupMenu() as menu:
+            assert any(item.GetItemLabelText() == "检查更新…" for item in menu.GetMenuItems())
         frame.tool_state()
         import tempfile
         with tempfile.TemporaryDirectory() as tmp:
