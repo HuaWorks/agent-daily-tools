@@ -9,7 +9,7 @@
 | 平台 | 安装包 | 工具状态 |
 | --- | --- | --- |
 | macOS 13 及以上，Apple Silicon 和 Intel | 通用 DMG | 支持的工具可显示「待回复」「执行中」 |
-| Windows 10/11 x64（预览版） | 便携 ZIP | 已打开的工具窗口会高亮 |
+| Windows 10/11 x64（预览版） | 安装版 EXE 或便携 ZIP | 已打开的工具窗口会高亮 |
 
 两个版本都独立运行，无需安装 CC Switch。每台电脑的 Token 历史保存在自己的 SQLite 数据库里。
 
@@ -22,6 +22,8 @@
 - **把面板放在顺手的位置。** 可拖动悬浮面板，也可以从 macOS 菜单栏或 Windows 系统托盘重新打开。
 
 ## Windows
+
+需要自动更新时，从正式 Release 下载 Windows x64 **Setup.exe**，安装到当前用户。托盘右键可选择**检查更新…**，也可开关**自动检查更新**。确认安装后，WinSparkle 验证安装包签名，Inno Setup 完成升级并重新打开面板。已有便携版的用户先从托盘退出，再安装一次即可沿用原来的设置和 SQLite 历史。
 
 在 Windows 10/11 x64 上，将 Windows x64 便携 ZIP 完整解压到一个文件夹，双击 `Agent Daily Tools.exe`。关闭面板后可从系统托盘重新打开，右键托盘图标可退出。Windows 版适配本机桌面程序和当前 Windows 用户的日志目录，WSL 内的会话需单独处理。
 

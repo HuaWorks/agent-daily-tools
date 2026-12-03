@@ -421,8 +421,11 @@ def main(smoke=False):
     if not smoke:
         frame.start_updater()
     if smoke:
-        with frame.tray.CreatePopupMenu() as menu:
+        menu = frame.tray.CreatePopupMenu()
+        try:
             assert any(item.GetItemLabelText() == "检查更新…" for item in menu.GetMenuItems())
+        finally:
+            menu.Destroy()
         frame.tool_state()
         import tempfile
         with tempfile.TemporaryDirectory() as tmp:
