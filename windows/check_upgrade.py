@@ -67,22 +67,27 @@ try:
 finally:
     u.close()
 """
+        # WinSparkle launches Setup asynchronously. Its version file can appear
+        # while Inno is still replacing the rest of the installed runtime.
+        install_log = root / "upgrade.log"
+        upgrade_args = subprocess.list2cmdline([*flags, f"/LOG={install_log}"])
         try:
             # A valid signature for different bytes must never launch Setup.
             bad = subprocess.check_output([tool, "sign", "-f", key, first], text=True).strip()
             for outcome, sig in (("invalid", bad), ("valid", signature)):
-                write_feed("0.0.2", second, sig, url, " ".join(flags))
+                write_feed("0.0.2", second, sig, url, upgrade_args)
                 subprocess.run([runtime / "python.exe", "-c", driver, url + "/windows-appcast.xml", outcome],
                                check=True, timeout=150)
                 if outcome == "invalid":
                     assert json.loads(config.read_bytes())["version"] == "0.0.1"
             deadline = time.monotonic() + 120
             while time.monotonic() < deadline:
-                if config.exists() and json.loads(config.read_bytes())["version"] == "0.0.2":
+                if install_log.exists() and "Log closed." in install_log.read_text(encoding="utf-8-sig", errors="replace"):
                     break
                 time.sleep(1)
             else:
-                raise RuntimeError("WinSparkle did not install the new version")
+                raise RuntimeError("WinSparkle did not finish running the new installer")
+            assert json.loads(config.read_bytes()) == {"version":"0.0.2","public_key":public}
             assert json.loads(prefs.read_bytes()) == {"automaticUpdates":False,"collapsed":True}
             with sqlite3.connect(data / "usage.sqlite3") as db:
                 assert db.execute("SELECT value FROM upgrade_fixture").fetchone() == (1729,)
