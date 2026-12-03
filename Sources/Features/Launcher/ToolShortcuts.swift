@@ -49,14 +49,13 @@ struct ToolShortcuts: NSViewRepresentable {
             let icon = Bundle.main.url(forResource: tool.iconName, withExtension: "png", subdirectory: "ToolIcons")
                 .flatMap { NSImage(contentsOf: $0) }
                 ?? NSImage(systemSymbolName: "app", accessibilityDescription: nil)
-            button.image = icon?.copy() as? NSImage
             button.imageScaling = .scaleProportionallyDown
             button.isBordered = false
             button.wantsLayer = true
             button.layer?.cornerRadius = 7
             button.layer?.borderColor = NSColor(white: 0.49, alpha: 1).cgColor
             button.appearance = NSAppearance(named: .darkAqua)
-            context.coordinator.register(button, for: tool)
+            context.coordinator.register(button, icon: icon, for: tool)
             row.addArrangedSubview(button)
             button.heightAnchor.constraint(equalTo: row.heightAnchor).isActive = true
         }
@@ -75,12 +74,17 @@ struct ToolShortcuts: NSViewRepresentable {
 
     @MainActor final class Coordinator: NSObject {
         private let activity = LocalSessionActivity()
+        private let imageContext = CIContext()
         private var buttons: [Tool: ToolShortcutButton] = [:]
+        private var activeIcons: [Tool: NSImage] = [:]
+        private var inactiveIcons: [Tool: NSImage] = [:]
         private var displayed: [Tool: ToolActivity] = [:]
         private var monitor: Task<Void, Never>?
 
-        func register(_ button: ToolShortcutButton, for tool: Tool) {
+        func register(_ button: ToolShortcutButton, icon: NSImage?, for tool: Tool) {
             buttons[tool] = button
+            activeIcons[tool] = icon
+            inactiveIcons[tool] = icon.map { makeInactiveIcon($0) }
             let launched = NSRunningApplication.runningApplications(withBundleIdentifier: tool.bundleID)
                 .contains { !$0.isTerminated }
             render(launched ? .running : .closed, for: tool)
@@ -109,6 +113,19 @@ struct ToolShortcuts: NSViewRepresentable {
 
         func stop() { monitor?.cancel(); monitor = nil }
 
+        private func makeInactiveIcon(_ icon: NSImage) -> NSImage {
+            let grayscale = icon.cgImage(forProposedRect: nil, context: nil, hints: nil).flatMap { image in
+                let input = CIImage(cgImage: image)
+                let output = input.applyingFilter("CIColorControls", parameters: [kCIInputSaturationKey: 0])
+                return imageContext.createCGImage(output, from: input.extent)
+            }.map { NSImage(cgImage: $0, size: icon.size) } ?? icon
+
+            return NSImage(size: icon.size, flipped: false) { rect in
+                grayscale.draw(in: rect, from: .zero, operation: .sourceOver, fraction: 0.6)
+                return true
+            }
+        }
+
         private func render(_ state: ToolActivity, for tool: Tool) {
             guard let button = buttons[tool] else { return }
             displayed[tool] = state
@@ -118,12 +135,8 @@ struct ToolShortcuts: NSViewRepresentable {
             button.layer?.backgroundColor = launched
                 ? NSColor(srgbRed: 0.14, green: 0.31, blue: 0.42, alpha: 1).cgColor
                 : NSColor.clear.cgColor
-            if !launched, let grayscale = CIFilter(name: "CIColorControls",
-                                                   parameters: [kCIInputSaturationKey: 0]) {
-                button.contentFilters = [grayscale]
-            } else {
-                button.contentFilters = []
-            }
+            let icon = launched ? activeIcons[tool] : inactiveIcons[tool]
+            button.image = icon?.copy() as? NSImage
             if state == .processing || state == .waiting {
                 let color: NSColor = state == .waiting ? .systemYellow : .systemOrange
                 button.image?.size = NSSize(width: 20, height: 20)
