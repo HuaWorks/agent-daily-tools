@@ -41,7 +41,11 @@ enum DailyToolsApp {
         panel.isMovableByWindowBackground = true
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         panel.level = UserDefaults.standard.object(forKey: "floating") as? Bool == false ? .normal : .floating
-        host = NSHostingView(rootView: DailyToolsPanel(board: board, showStatistics: { [weak self] in self?.showStatistics() }))
+        host = NSHostingView(rootView: DailyToolsPanel(
+            board: board,
+            showStatistics: { [weak self] in self?.showStatistics() },
+            closePanel: { [weak self] in self?.hidePanel() }
+        ))
         panel.contentView = host
         resize()
         panel.setFrameAutosaveName("QuotaBoard")
@@ -121,8 +125,16 @@ enum DailyToolsApp {
     }
     @objc func refresh() { board.refresh() }
     @objc func toggle() {
-        if panel.isVisible { panel.orderOut(nil) } else { showOnPreferredScreen() }
-        showing.title = panel.isVisible ? "隐藏面板" : "显示面板"
+        if panel.isVisible {
+            hidePanel()
+        } else {
+            showOnPreferredScreen()
+            showing.title = "隐藏面板"
+        }
+    }
+    private func hidePanel() {
+        panel.orderOut(nil)
+        showing.title = "显示面板"
     }
     @objc func togglePin() {
         panel.level = panel.level == .floating ? .normal : .floating

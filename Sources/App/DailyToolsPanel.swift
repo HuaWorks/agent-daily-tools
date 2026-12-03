@@ -3,6 +3,7 @@ import SwiftUI
 struct DailyToolsPanel: View {
     @ObservedObject var board: Board
     let showStatistics: () -> Void
+    let closePanel: () -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 9) {
@@ -30,6 +31,14 @@ struct DailyToolsPanel: View {
                 }.buttonStyle(.plain)
                 .help(board.collapsed ? "展开面板" : "折叠面板")
                 .accessibilityLabel(board.collapsed ? "展开面板" : "折叠面板")
+                Button(action: closePanel) {
+                    Image(systemName: "xmark")
+                        .frame(width: 24, height: 24)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help("关闭面板，可从菜单栏重新打开")
+                .accessibilityLabel("关闭面板")
             }
             ToolShortcuts().frame(height: ToolShortcuts.height)
             QuotaSection(board: board)

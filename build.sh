@@ -69,6 +69,7 @@ if [[ -n "$sparkle" ]]; then
     plutil -insert SUFeedURL -string 'https://github.com/HuaWorks/agent-daily-tools/releases/latest/download/appcast.xml' "$plist"
     plutil -insert SUPublicEDKey -string "$DAILYTOOLS_SPARKLE_PUBLIC_KEY" "$plist"
     plutil -insert SURequireSignedFeed -bool true "$plist"
+    plutil -insert SUVerifyUpdateBeforeExtraction -bool true "$plist"
     plutil -insert SUEnableAutomaticChecks -bool false "$plist"
     version="$framework/Versions/Current"
     sign "$version/Autoupdate"
