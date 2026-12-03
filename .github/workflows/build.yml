@@ -10,7 +10,22 @@ permissions:
 
 jobs:
   build:
-    uses: HuaWorks/macos-release-workflows/.github/workflows/build.yml@df38855ef631ca065e0d858b05cfd6e663063bbb
-    with:
-      app-path: build/Agent Daily Tools.app
-      asset-prefix: Agent-Daily-Tools
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build universal macOS app and DMG
+        env:
+          DAILYTOOLS_UNIVERSAL: '1'
+        run: |
+          ./build.sh
+          architectures=$(lipo -archs 'build/Agent Daily Tools.app/Contents/MacOS/QuotaBoard')
+          [[ "$architectures" == 'x86_64 arm64' || "$architectures" == 'arm64 x86_64' ]]
+          ./scripts/package-dmg.sh build/Agent-Daily-Tools-test.dmg
+          hdiutil verify build/Agent-Daily-Tools-test.dmg
+      - uses: actions/upload-artifact@v4
+        with:
+          name: agent-daily-tools-macos-test
+          path: build/Agent-Daily-Tools-test.dmg
+          if-no-files-found: error
