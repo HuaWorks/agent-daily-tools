@@ -1,0 +1,31 @@
+name: macOS build
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build universal macOS app and DMG
+        env:
+          DAILYTOOLS_UNIVERSAL: '1'
+        run: |
+          ./build.sh
+          architectures=$(lipo -archs 'build/Agent Daily Tools.app/Contents/MacOS/QuotaBoard')
+          [[ "$architectures" == 'x86_64 arm64' || "$architectures" == 'arm64 x86_64' ]]
+          ./scripts/package-dmg.sh build/Agent-Daily-Tools-test.dmg
+          hdiutil verify build/Agent-Daily-Tools-test.dmg
+      - uses: actions/upload-artifact@v4
+        with:
+          name: agent-daily-tools-macos-test
+          path: build/Agent-Daily-Tools-test.dmg
+          if-no-files-found: error

@@ -1,6 +1,9 @@
 import Cocoa
 import SwiftUI
 import Combine
+#if canImport(Sparkle)
+import Sparkle
+#endif
 
 enum DailyToolsApp {
     static let name = "Agent Daily Tools"
@@ -15,6 +18,18 @@ enum DailyToolsApp {
     var timer: Timer?
     var showing: NSMenuItem!
     var pin: NSMenuItem!
+#if canImport(Sparkle)
+    private lazy var updater = SPUStandardUpdaterController(
+        startingUpdater: true, updaterDelegate: nil, userDriverDelegate: nil
+    )
+
+    @objc private func checkForUpdates() { updater.checkForUpdates(nil) }
+
+    @objc private func toggleAutomaticUpdates(_ sender: NSMenuItem) {
+        updater.updater.automaticallyChecksForUpdates.toggle()
+        sender.state = updater.updater.automaticallyChecksForUpdates ? .on : .off
+    }
+#endif
     func applicationDidFinishLaunching(_ notification: Notification) {
         panel = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         panel.title = DailyToolsApp.name
@@ -39,6 +54,12 @@ enum DailyToolsApp {
         pin = menu.addItem(withTitle: "浮在其他窗口上方", action: #selector(togglePin), keyEquivalent: "")
         pin.state = panel.level == .floating ? .on : .off
         menu.addItem(withTitle: "立即刷新", action: #selector(refresh), keyEquivalent: "r")
+#if canImport(Sparkle)
+        menu.addItem(.separator())
+        menu.addItem(withTitle: "检查更新…", action: #selector(checkForUpdates), keyEquivalent: "")
+        let automaticUpdates = menu.addItem(withTitle: "自动检查更新", action: #selector(toggleAutomaticUpdates(_:)), keyEquivalent: "")
+        automaticUpdates.state = updater.updater.automaticallyChecksForUpdates ? .on : .off
+#endif
         menu.addItem(.separator())
         menu.addItem(withTitle: "退出 " + DailyToolsApp.name, action: #selector(quit), keyEquivalent: "q")
         for entry in menu.items { entry.target = self }
