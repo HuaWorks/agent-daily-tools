@@ -1,38 +1,54 @@
 # Agent Daily Tools
 
-macOS 桌面常驻面板，集成 AI 工具切换、服务额度和本机 Token 用量。
+**A macOS menu bar panel for switching AI coding tools, checking account limits, and seeing today's token usage.**
 
-## 构建和运行
+If you use more than one coding agent, keep your tools and usage in a single floating panel. Open the agent you need, see which account is close to its limit, and check how many tokens you used today.
 
-需要 macOS 13 或更新版本，以及 Xcode Command Line Tools。运行 `./build.sh` 构建，双击 `build/Agent Daily Tools.app` 打开。
+[简体中文](README.zh-CN.md) · [Build from source](#get-started) · [Report an issue](https://github.com/HuaWorks/agent-daily-tools/issues)
 
-## 许可证
+## What it does
 
-项目源码采用 [MIT 许可证](LICENSE)。随项目分发的 Zstandard 解压代码采用 [BSD 3-Clause 许可证](Vendor/zstd/LICENSE)。
+- **Switch tools in one click.** Open or focus Claude Code, Codex, DeepSeek Harness, and Cursor. The shortcut row shows which apps are running, with activity indicators where supported.
+- **Check quotas and balances.** See Codex and Claude usage limits, Grok usage, DeepSeek balances, and Xiaomi MiMo Token Plan credits. Add, remove, and reorder service cards.
+- **See today's local token usage.** View totals by model, including cached reads where the logs provide them. Supported local sources include Codex, Claude Code, DeepSeek Harness, Grok CLI, MiMo Code, and OpenCode.
+- **Keep the panel where you need it.** Drag it into place, pin it above other windows, or hide it from the menu bar.
 
-## 项目结构
+## Get started
 
-- `Sources/App/` 管理窗口、菜单栏、命令行入口和主面板布局。
-- `Sources/Features/Launcher/` 负责程序启动、切换和状态。
-- `Sources/Features/Quota/` 负责服务卡片、额度查询和密钥配置。
-- `Sources/Features/Usage/` 负责本机用量读取和按模型汇总。
+Requires **macOS 13 or later** on Apple Silicon or Intel. The interface is currently in Simplified Chinese.
 
-新增工具时，在 `Sources/Features/` 下建立功能目录，把界面接入 `Sources/App/DailyToolsPanel.swift`，或把操作接入菜单栏。根目录的构建脚本会自动编译新增的 Swift 源码。
+**Build from source** with Xcode Command Line Tools installed. Run `xcode-select --install` first if you need them.
 
-## 发布和在线更新
+```sh
+git clone https://github.com/HuaWorks/agent-daily-tools.git
+cd agent-daily-tools
+./build.sh
+open "build/Agent Daily Tools.app"
+```
 
-GitHub Actions 在 PR 和 `main` 上构建支持 Apple Silicon 和 Intel 的测试 DMG，可从运行页面下载。正式版通过 [GitHub Releases](https://github.com/HuaWorks/agent-daily-tools/releases) 分发。把正式版拖到「应用程序」后，菜单栏可手动检查更新，也可开启自动检查。
+**Prefer a DMG?** The first signed release is pending. GitHub users can download a test DMG from a successful Actions build. macOS may block these test builds under Gatekeeper. Stable installers and in-app updates will be available through GitHub Releases once the first signed release is published. [Test builds](https://github.com/HuaWorks/agent-daily-tools/actions/workflows/build.yml) · [Releases](https://github.com/HuaWorks/agent-daily-tools/releases)
 
-首次发版前，在 GitHub 仓库的 `macos-release` 环境配置以下内容，并将该环境限制为受信任的发布标签。
+## Set up your services
 
-| 类型 | 名称 | 内容 |
-| --- | --- | --- |
-| Secret | `MACOS_CERTIFICATE_BASE64` | Developer ID Application 身份的密码保护 PKCS#12 文件，经 Base64 编码 |
-| Secret | `MACOS_CERTIFICATE_PASSWORD` | PKCS#12 导出密码 |
-| Secret | `APPLE_ID` | 提交公证的 Apple 账户 |
-| Secret | `APPLE_TEAM_ID` | Developer ID 所属 Team ID |
-| Secret | `APPLE_APP_SPECIFIC_PASSWORD` | Apple 账户的 App 专用密码 |
-| Secret | `SPARKLE_PRIVATE_KEY` | 本项目专用的 Sparkle EdDSA 私钥 |
-| Variable | `SPARKLE_PUBLIC_KEY` | 与私钥配对的 Sparkle 公钥 |
+| Service | Setup |
+| --- | --- |
+| Codex and Claude | Sign in to Codex or Claude Code, then refresh the panel. |
+| Grok | Install the official Grok CLI and run `grok login`. |
+| DeepSeek | Open the card's **…** menu, choose **设置 API Key…**, and enter your DeepSeek API key. |
+| Xiaomi MiMo Token Plan | Add the MiMo card from the panel header, then set your Token Plan key in the card's **…** menu. |
 
-使用 Sparkle 的 `generate_keys` 生成本项目专用的密钥对，并安全备份私钥。给已经通过 CI 并实际安装验证的 `main` 提交打递增版本标签，例如 `v1.0.0`。推送标签后，发布流程会签名、公证、附加公证票据，并将 DMG、SHA-256 校验文件和签名后的 `appcast.xml` 一起上传到 Release 草稿。验证草稿后，将其发布为最新稳定版本。应用通过最新稳定版本的 appcast 检查更新。
+The menu bar icon lets you show or hide the panel and refresh its data. Use the card's **…** menu to reorder or remove services you rarely use.
+
+## Data and privacy
+
+The app calculates daily token usage on your Mac from supported clients' local session files and databases. For quota and balance checks, it uses your existing sign-in credentials or API key to query the relevant provider. API keys entered in the app are stored in your macOS Keychain. The usage figures describe records available on this Mac.
+
+## Contribute
+
+Bug reports, usability feedback, and pull requests are welcome. For a bug, include your macOS version, the affected tool, and what you expected to happen. Redact account details, API keys, and session contents from logs or screenshots. [Open an issue](https://github.com/HuaWorks/agent-daily-tools/issues/new)
+
+App and menu bar code live in `Sources/App/`. Launcher, quota, and token usage code live in `Sources/Features/`. Build with `./build.sh` and check the changed behavior in the panel before submitting a PR. [Maintainer release guide (中文)](docs/releasing.md)
+
+## License
+
+MIT for the project source. The bundled Zstandard decompression code is distributed under BSD 3-Clause. [MIT license](LICENSE) · [Zstandard license](Vendor/zstd/LICENSE)
