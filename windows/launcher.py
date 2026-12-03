@@ -5,7 +5,7 @@ import os
 from pathlib import Path
 import subprocess
 
-TOOLS = {"Claude Code": ("claude",), "Codex": ("codex",), "DeepSeek Harness": ("deepseek harness", "dsh", "deepseek-harness"), "Cursor": ("cursor",)}
+TOOLS = {"Claude Code": ("claude",), "Codex": ("codex",), "DeepSeek Harness": ("deepseek harness", "dsh", "deepseek-harness"), "Cursor": ("cursor",), "Antigravity": ("antigravity",), "ZCode": ("zcode",)}
 u = ctypes.WinDLL("user32", use_last_error=True)
 k = ctypes.WinDLL("kernel32", use_last_error=True)
 callback = ctypes.WINFUNCTYPE(w.BOOL, w.HWND, w.LPARAM)

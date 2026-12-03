@@ -12,12 +12,21 @@ import quota
 import updater
 from usage import SERVICES, compact, read_report
 
-QUOTA_SERVICES = (*SERVICES[:-1], "Antigravity", "MiMo")
+DEFAULT_QUOTA_SERVICES = (*SERVICES[:-1], "Antigravity")
+QUOTA_SERVICES = (*DEFAULT_QUOTA_SERVICES, "智谱 GLM Coding Plan", "MiMo")
 
 TITLE = "Agent Daily Tools"
 DATA = Path(os.environ["LOCALAPPDATA"]) / TITLE
 DB = DATA / "usage.sqlite3"
 PREFS = DATA / "panel.json"
+TOOL_ICONS = Path(__file__).resolve().with_name("tool-icons")
+if not TOOL_ICONS.is_dir():
+    TOOL_ICONS = Path(__file__).resolve().parents[1] / "shared/tool-icons/light"
+
+TOOL_ICON_NAMES = {
+    "Claude Code": "claude", "Codex": "codex", "DeepSeek Harness": "deepseek",
+    "Cursor": "cursor", "Antigravity": "antigravity", "ZCode": "zcode",
+}
 
 
 def button(parent, label, action):
@@ -117,7 +126,7 @@ class Board(wx.Frame):
     def __init__(self, offline=False):
         super().__init__(None, title=TITLE, style=wx.DEFAULT_FRAME_STYLE & ~wx.MAXIMIZE_BOX)
         self.prefs = quota.read_json(PREFS)
-        self.order = list(dict.fromkeys(s for s in self.prefs.get("services", QUOTA_SERVICES[:-1]) if s in QUOTA_SERVICES))
+        self.order = list(dict.fromkeys(s for s in self.prefs.get("services", DEFAULT_QUOTA_SERVICES) if s in QUOTA_SERVICES))
         self.paths = self.prefs.get("paths", {})
         self.small = self.prefs.get("collapsed", False)
         self.SetWindowStyleFlag(self.GetWindowStyleFlag() | wx.STAY_ON_TOP)
@@ -126,21 +135,26 @@ class Board(wx.Frame):
         self.closing = False
         self.apps = {}
         self.tools = {}
-        self.last_icons = {}
         self.offline = offline
         self.SetIcon(wx.ArtProvider.GetIcon(wx.ART_REPORT_VIEW, wx.ART_FRAME_ICON, (32, 32)))
         panel = self.panel = wx.Panel(self)
         layout = wx.BoxSizer(wx.VERTICAL)
-        tools = wx.BoxSizer(wx.HORIZONTAL)
+        tools = wx.GridSizer(cols=3, vgap=4, hgap=4)
         for name in launcher.TOOLS:
-            control = button(panel, {"Claude Code":"Cl", "Codex":"Cx", "DeepSeek Harness":"DS", "Cursor":"Cu", "Antigravity":"Ag"}[name],
+            control = button(panel, {"Claude Code":"Cl", "Codex":"Cx", "DeepSeek Harness":"DS", "Cursor":"Cu", "Antigravity":"Ag", "ZCode":"Zc"}[name],
                              lambda n=name: self.activate(n))
             control.SetMinSize((48, 33))
+            icon = TOOL_ICONS / (TOOL_ICON_NAMES[name] + ".png")
+            if icon.is_file():
+                image = wx.Image(str(icon), wx.BITMAP_TYPE_PNG)
+                if image.IsOk():
+                    size = self.FromDIP(24)
+                    control.SetBitmap(wx.Bitmap(image.Scale(size, size, wx.IMAGE_QUALITY_HIGH)))
+                    control.SetLabel("")
             control.SetToolTip(name + " · 点击切换，右键选择程序")
             control.Bind(wx.EVT_CONTEXT_MENU, lambda _, n=name: self.choose(n))
             self.tools[name] = control
-            tools.Add(control, 1, wx.RIGHT, 4)
-        tools.Add(button(panel, "统计", self.statistics), 0, wx.ALIGN_CENTER_VERTICAL)
+            tools.Add(control, 0, wx.EXPAND)
         layout.Add(tools, 0, wx.EXPAND | wx.ALL, 10)
         self.card_area = wx.ScrolledWindow(panel, style=wx.VSCROLL)
         self.card_area.SetScrollRate(0, self.FromDIP(12))
@@ -150,7 +164,7 @@ class Board(wx.Frame):
         actions = wx.BoxSizer(wx.HORIZONTAL)
         self.status = wx.StaticText(panel, label="")
         actions.Add(self.status, 1, wx.ALIGN_CENTER_VERTICAL)
-        for label, fn in (("＋", self.add), ("刷新", self.refresh)):
+        for label, fn in (("统计", self.statistics), ("＋", self.add), ("刷新", self.refresh)):
             actions.Add(button(panel, label, fn), 0, wx.RIGHT, 4)
         self.collapse = button(panel, "", self.toggle)
         actions.Add(self.collapse)
@@ -289,17 +303,6 @@ class Board(wx.Frame):
         running = launcher.windows(self.paths)
         for name, control in self.tools.items():
             active = running.get(name)
-            path = active[1] if active else self.paths.get(name)
-            if path and self.last_icons.get(name) != path:
-                try:
-                    icon = wx.Icon(wx.IconLocation(path))
-                    if icon.IsOk():
-                        bitmap = wx.Bitmap(icon).ConvertToImage().Scale(22, 22, wx.IMAGE_QUALITY_HIGH)
-                        control.SetBitmap(wx.Bitmap(bitmap))
-                        control.SetLabel("")
-                        self.last_icons[name] = path
-                except (RuntimeError, OSError):
-                    pass
             control.SetBackgroundColour("#80cfb5" if active else "#d6d8db")
             control.SetToolTip(name + (" · 已启动" if active else " · 未找到已打开的窗口") + " · 右键选择程序")
             control.Refresh()

@@ -9,13 +9,18 @@ enum Service: String, CaseIterable, Codable {
     case deepSeek = "DeepSeek"
     case mimo = "MiMo"
     case grok = "Grok"
+    case antigravity = "Antigravity"
+    case zhipu = "Zhipu"
+
+    var supportsProviderKey: Bool { self == .deepSeek || self == .mimo || self == .zhipu }
 
     var endpoint: URL? {
         switch self {
         case .codex: return URL(string: "https://chatgpt.com/backend-api/wham/usage")!
         case .claude: return URL(string: "https://api.anthropic.com/api/oauth/usage")!
-        case .grok: return nil // Quota comes from the signed-in Grok CLI.
+        case .grok, .antigravity: return nil
         case .mimo: return URL(string: "https://token-plan-cn.xiaomimimo.com/v1/platform/token_plan")!
+        case .zhipu: return URL(string: "https://open.bigmodel.cn/api/monitor/usage/quota/limit")!
         case .deepSeek: return URL(string: "https://api.deepseek.com/user/balance")!
         }
     }
@@ -86,6 +91,7 @@ private func keychain(_ service: String, account: String? = nil) -> Object? {
 }
 
 private func credentials(_ service: Service) throws -> (String, String?) {
+    if service == .zhipu { return (try providerKey(service, environment: "ZHIPU_API_KEY"), nil) }
     if service == .mimo { return (try providerKey(service, environment: "MIMO_API_KEY", prefix: "tp-"), nil) }
     if service == .deepSeek { return (try providerKey(service, environment: "DEEPSEEK_API_KEY"), nil) }
     if service == .codex {
@@ -115,6 +121,7 @@ func isoDate(_ value: Any?) -> Date? {
 }
 
 func decodeQuota(_ service: Service, _ obj: Object) throws -> Quota {
+    if service == .zhipu { return try ZhipuUsage.decode(obj) }
     if service == .mimo {
         let plan = try MiMoPlan(obj)
         let windows = plan.window.map { [$0] } ?? []
@@ -195,7 +202,9 @@ func directSession() -> URLSession {
 }
 
 func query(_ service: Service) async throws -> Quota {
-    guard let endpoint = service.endpoint else { return try await GrokUsage.query() }
+    if service == .grok { return try await GrokUsage.query() }
+    if service == .antigravity { return try await AntigravityUsage.query() }
+    guard let endpoint = service.endpoint else { throw QueryError.message("服务未提供查询地址") }
     let (token, account) = try credentials(service)
     var request = URLRequest(url: endpoint, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15)
     request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
@@ -216,7 +225,7 @@ func query(_ service: Service) async throws -> Quota {
         var quota = try decodeQuota(service, obj)
         quota.resetCredits = await resets
         return quota
-    case 401 where service == .deepSeek || service == .mimo: throw QueryError.message("\(service.rawValue) API Key 无效，请更新密钥后刷新")
+    case 401 where service.supportsProviderKey: throw QueryError.message("\(service.rawValue) API Key 无效，请更新密钥后刷新")
     case 401: throw QueryError.message("登录已过期，请打开 \(service == .claude ? "Claude Code" : "Codex") 更新登录后刷新")
     case 403: throw QueryError.message("服务拒绝查询，请检查账号权限或网络")
     case 429:

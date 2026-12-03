@@ -30,13 +30,13 @@ struct QuotaSection: View {
         if board.layout.isEmpty {
             AddServiceMenu(board: board)
         } else if board.collapsed {
-            let maxHeight = max(180, (NSScreen.screens.map { $0.visibleFrame.height }.min() ?? 800) - 185)
+            let maxHeight = max(180, (NSScreen.screens.map { $0.visibleFrame.height }.min() ?? 800) - 141 - ToolShortcuts.height)
             ViewThatFits(in: .vertical) {
                 compactCards.fixedSize(horizontal: false, vertical: true)
                 ScrollView { compactCards }.frame(height: maxHeight)
             }.frame(maxHeight: maxHeight)
         } else {
-            let maxHeight = max(180, (NSScreen.screens.map { $0.visibleFrame.height }.min() ?? 800) - 185)
+            let maxHeight = max(180, (NSScreen.screens.map { $0.visibleFrame.height }.min() ?? 800) - 141 - ToolShortcuts.height)
             ViewThatFits(in: .vertical) {
                 cards.fixedSize(horizontal: false, vertical: true)
                 ScrollView { cards }.frame(height: maxHeight)

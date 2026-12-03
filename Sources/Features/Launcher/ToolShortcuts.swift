@@ -19,16 +19,35 @@ final class ToolShortcutButton: NSButton {
 
 /// Keep the shortcuts outside the quota card list so they're available in both layouts.
 struct ToolShortcuts: NSViewRepresentable {
+    private static let columns = 3
+    private static let rowHeight: CGFloat = 44
+    private static let spacing: CGFloat = 4
+    static var height: CGFloat {
+        let rows = (Tool.allCases.count + columns - 1) / columns
+        return CGFloat(rows) * rowHeight + CGFloat(rows - 1) * spacing
+    }
+
     func makeNSView(context: Context) -> NSStackView {
-        let row = NSStackView()
-        row.orientation = .horizontal
-        row.distribution = .fillEqually
-        row.spacing = 4
+        let grid = NSStackView()
+        grid.orientation = .vertical
+        grid.alignment = .leading
+        grid.distribution = .fillEqually
+        grid.spacing = Self.spacing
+        var row = NSStackView()
         for (index, tool) in Tool.allCases.enumerated() {
+            if index % Self.columns == 0 {
+                row = NSStackView()
+                row.orientation = .horizontal
+                row.distribution = .fillEqually
+                row.spacing = Self.spacing
+                grid.addArrangedSubview(row)
+                row.widthAnchor.constraint(equalTo: grid.widthAnchor).isActive = true
+            }
             let button = ToolShortcutButton(title: "",
                                             target: context.coordinator, action: #selector(Coordinator.openTool(_:)))
             button.tag = index
-            let icon = tool.appURL.map { NSWorkspace.shared.icon(forFile: $0.path) }
+            let icon = Bundle.main.url(forResource: tool.iconName, withExtension: "png", subdirectory: "ToolIcons")
+                .flatMap { NSImage(contentsOf: $0) }
                 ?? NSImage(systemSymbolName: "app", accessibilityDescription: nil)
             button.image = icon?.copy() as? NSImage
             button.imageScaling = .scaleProportionallyDown
@@ -41,14 +60,18 @@ struct ToolShortcuts: NSViewRepresentable {
             row.addArrangedSubview(button)
             button.heightAnchor.constraint(equalTo: row.heightAnchor).isActive = true
         }
+        let remaining = Tool.allCases.count % Self.columns
+        if remaining > 0 {
+            for _ in remaining..<Self.columns { row.addArrangedSubview(NSView()) }
+        }
         context.coordinator.start()
-        return row
+        return grid
     }
 
-    func updateNSView(_ row: NSStackView, context: Context) {}
+    func updateNSView(_ grid: NSStackView, context: Context) {}
     func makeCoordinator() -> Coordinator { Coordinator() }
 
-    static func dismantleNSView(_ row: NSStackView, coordinator: Coordinator) { coordinator.stop() }
+    static func dismantleNSView(_ grid: NSStackView, coordinator: Coordinator) { coordinator.stop() }
 
     @MainActor final class Coordinator: NSObject {
         private let activity = LocalSessionActivity()

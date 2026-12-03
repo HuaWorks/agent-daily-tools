@@ -39,7 +39,7 @@ struct UsageStatisticsView: View {
                 Spacer()
                 Picker("服务", selection: $service) {
                     Text("全部服务").tag(nil as Service?)
-                    ForEach(Service.allCases, id: \.self) { Text($0.title).tag(Optional($0)) }
+                    ForEach(Service.allCases.filter { $0 != .antigravity && $0 != .zhipu }, id: \.self) { Text($0.title).tag(Optional($0)) }
                 }.labelsHidden().fixedSize()
             }
             HStack(spacing: 40) {

@@ -7,6 +7,7 @@ import threading
 from datetime import datetime
 from pathlib import Path
 from urllib.error import HTTPError, URLError
+from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 
@@ -69,8 +70,86 @@ def grok_quota():
             proc.kill()
 
 
+def decode_antigravity(output):
+    periods = {"Weekly Limit Remaining": "每周", "5-Hour Limit Remaining": "5 小时",
+               "5 Hour Limit Remaining": "5 小时"}
+    rows = []
+    for line in output.splitlines():
+        fields = [field.strip() for field in line.split("\t")]
+        if len(fields) not in (3, 4) or not all(fields[:2]) or not fields[2].endswith("%"):
+            continue
+        try:
+            remaining = float(fields[2][:-1])
+        except ValueError:
+            continue
+        if not 0 <= remaining <= 100:
+            continue
+        try:
+            reset = local_time(fields[3]) if len(fields) == 4 else ""
+        except ValueError:
+            reset = ""
+        period = periods.get(fields[1], fields[1])
+        suffix = f" · {reset} 重置" if reset else ""
+        percent = f"{remaining:.1f}".rstrip("0").rstrip(".")
+        rows.append(f"{fields[0]} · {period}剩余 {percent}%{suffix}")
+    return "\n".join(rows)
+
+
+def antigravity_quota():
+    local = Path.home() / ".local/bin/agy.exe"
+    exe = str(local) if local.is_file() else shutil.which("agy.exe")
+    if not exe:
+        return "请安装 Antigravity CLI，运行 agy 登录后刷新"
+    unavailable = "Antigravity 未返回额度，请打开 agy 确认已登录并检查网络"
+    try:
+        result = subprocess.run([exe, "--print", "/usage", "--print-timeout", "15s"],
+                                cwd=tempfile.gettempdir(), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                stderr=subprocess.DEVNULL, encoding="utf-8", errors="replace", timeout=20,
+                                creationflags=subprocess.CREATE_NO_WINDOW)
+    except (OSError, subprocess.TimeoutExpired):
+        return unavailable
+    return (decode_antigravity(result.stdout) if result.returncode == 0 else "") or unavailable
+
+
+def zhipu_claude_key(settings):
+    env = settings.get("env") if isinstance(settings, dict) else None
+    if not isinstance(env, dict) or not isinstance(env.get("ANTHROPIC_BASE_URL"), str):
+        return None
+    try:
+        url = urlsplit(env["ANTHROPIC_BASE_URL"])
+        if (url.scheme != "https" or url.hostname != "open.bigmodel.cn" or
+                url.username is not None or url.password is not None or url.port not in (None, 443) or
+                url.path not in ("/api/anthropic", "/api/anthropic/")):
+            return None
+    except ValueError:
+        return None
+    for field in ("ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_API_KEY"):
+        key = env.get(field)
+        if isinstance(key, str) and key and not any(char.isspace() for char in key):
+            return key
+    return None
+
+
+def zhipu_windows(response):
+    rows = []
+    for entry in (response.get("data") or {}).get("limits") or []:
+        kind = entry.get("type")
+        if kind in ("TOKENS_LIMIT", "CREDIT_LIMIT"):
+            label = {(3, 5): "5 小时", (6, 1): "每周"}.get((entry.get("unit"), entry.get("number")), "模型额度")
+        elif kind == "TIME_LIMIT":
+            label = "工具调用"
+        else:
+            continue
+        reset = entry.get("nextResetTime")
+        reset = reset / 1000 if isinstance(reset, (int, float)) and 0 < reset < 253402300800000 else None
+        rows.append(window(label, entry.get("percentage"), reset))
+    return "\n".join(filter(None, rows))
+
+
 def query(name):
     try:
+        if name == "Antigravity":
+            return antigravity_quota()
         if name == "Grok":
             return grok_quota() or "当前账号未返回额度"
         headers = {"Accept": "application/json"}
@@ -87,6 +166,12 @@ def query(name):
             token = (read_json(root / ".credentials.json").get("claudeAiOauth") or {}).get("accessToken")
             headers["anthropic-beta"] = "oauth-2025-04-20"
             url = "https://api.anthropic.com/api/oauth/usage"
+        elif name == "智谱 GLM Coding Plan":
+            root = Path(os.getenv("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
+            token = os.getenv("ZHIPU_API_KEY") or zhipu_claude_key(read_json(root / "settings.json"))
+            if not token:
+                return "请设置国内个人 Coding Plan 的 ZHIPU_API_KEY 后重开面板"
+            url = "https://open.bigmodel.cn/api/monitor/usage/quota/limit"
         elif name in ("DeepSeek", "MiMo"):
             key = "DEEPSEEK_API_KEY" if name == "DeepSeek" else "MIMO_API_KEY"
             token = os.getenv(key)
@@ -103,6 +188,8 @@ def query(name):
             with build_opener(Direct()).open(Request(endpoint, headers=headers), timeout=10) as response:
                 return json.load(response)
         data = get(url)
+        if name == "智谱 GLM Coding Plan":
+            return zhipu_windows(data) or "智谱未返回额度，请确认 API Key 对应国内个人 Coding Plan"
         if name == "DeepSeek":
             return " · ".join(f"{b['currency']} {b['total_balance']}" for b in data["balance_infos"]) or "未返回余额"
         if name == "MiMo":

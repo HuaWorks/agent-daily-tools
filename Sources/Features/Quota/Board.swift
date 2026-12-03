@@ -32,12 +32,19 @@ struct CardState {
             services = Service.allCases
         }
         var seen = Set<Service>()
-        // Older layouts included MiMo by default. Only a new selection opts in.
-        layout = services.filter { (saved != nil || $0 != .mimo) && seen.insert($0).inserted }
+        // Preserve explicitly saved cards. MiMo and Zhipu are opt-in for the initial layout.
+        layout = services.filter {
+            (saved != nil || ($0 != .mimo && $0 != .zhipu)) && seen.insert($0).inserted
+        }
         if !defaults.bool(forKey: "boardIntroducedGrok") {
             if !layout.contains(.grok) { layout.append(.grok) }
             defaults.set(layout.map(\.rawValue), forKey: "boardVisibleServices")
             defaults.set(true, forKey: "boardIntroducedGrok")
+        }
+        if !defaults.bool(forKey: "boardIntroducedAntigravity") {
+            if !layout.contains(.antigravity) { layout.append(.antigravity) }
+            defaults.set(layout.map(\.rawValue), forKey: "boardVisibleServices")
+            defaults.set(true, forKey: "boardIntroducedAntigravity")
         }
         if saved == nil {
             defaults.set(layout.map(\.rawValue), forKey: "boardVisibleServices")

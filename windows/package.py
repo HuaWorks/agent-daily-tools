@@ -80,6 +80,10 @@ except Exception as exc:
         out.writestr("runtime/python314._pth", "python314.zip\n.\n")
         for name in ("panel", "usage", "quota", "launcher", "updater"):
             out.write(ROOT / f"windows/{name}.py", f"runtime/{name}.py")
+        icons = ROOT / "shared/tool-icons"
+        for icon in sorted((icons / "light").glob("*.png")):
+            out.write(icon, f"runtime/tool-icons/{icon.name}")
+        out.write(icons / "LobeIcons-LICENSE.txt", "licenses/LobeIcons-LICENSE.txt")
         out.write(helper, "runtime/usage-core.exe")
         out.write(notices, "licenses/usage-core.txt")
         out.write(ROOT / "LICENSE", "licenses/Agent-Daily-Tools.txt")

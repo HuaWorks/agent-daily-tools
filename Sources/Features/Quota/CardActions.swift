@@ -1,13 +1,21 @@
 import SwiftUI
 
 extension Service {
-    var title: String { self == .mimo ? "MiMo Token Plan" : rawValue }
+    var title: String {
+        switch self {
+        case .mimo: return "MiMo Token Plan"
+        case .zhipu: return "智谱 GLM Coding Plan"
+        default: return rawValue
+        }
+    }
 
     var symbol: String {
         switch self {
         case .codex: return "terminal"
         case .claude: return "sun.max.fill"
         case .deepSeek: return "water.waves"
+        case .antigravity: return "sparkle"
+        case .zhipu: return "gauge.with.dots.needle.67percent"
         case .grok: return "sparkles"
         case .mimo: return "square.grid.2x2"
         }
@@ -25,7 +33,11 @@ struct CardActions: View {
             Button("后移一位") { board.move(service, by: 1) }
                 .disabled(board.layout.last == service)
             Divider()
-            if service == .deepSeek || service == .mimo {
+            if service == .antigravity || service == .zhipu {
+                Button("立即查询额度") { board.refreshQuota(service) }
+                    .disabled(board.cards[service]?.busy == true)
+            }
+            if service.supportsProviderKey {
                 Button("设置 API Key…") { configureKey() }
                     .disabled(board.cards[service]?.busy == true)
             }
