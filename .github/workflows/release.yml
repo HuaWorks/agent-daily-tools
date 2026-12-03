@@ -14,8 +14,41 @@ jobs:
   windows:
     uses: ./.github/workflows/windows.yml
 
-  release:
+  windows-update:
     needs: windows
+    runs-on: windows-latest
+    environment: macos-release
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Validate stable release tag
+        shell: bash
+        run: |
+          [[ "$GITHUB_REF_NAME" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/main
+      - uses: actions/download-artifact@v4
+        with:
+          name: agent-daily-tools-windows-x64
+          path: build
+      - name: Build per-user Windows installer
+        env:
+          SPARKLE_PUBLIC_KEY: ${{ vars.SPARKLE_PUBLIC_KEY }}
+        run: python windows/installer.py build ($env:GITHUB_REF_NAME.Substring(1)) build/windows-update
+      - name: Sign installer and verify Windows update feed signature
+        env:
+          SPARKLE_PUBLIC_KEY: ${{ vars.SPARKLE_PUBLIC_KEY }}
+          SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
+        run: python windows/installer.py sign ($env:GITHUB_REF_NAME.Substring(1)) build/windows-update
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-update
+          path: build/windows-update/*
+          if-no-files-found: error
+
+  release:
+    needs: windows-update
     runs-on: macos-15
     timeout-minutes: 60
     environment: macos-release
@@ -26,6 +59,10 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: shared/usage/go.mod
+          cache-dependency-path: shared/usage/go.sum
       - name: Validate stable release tag
         shell: bash
         run: |
@@ -62,6 +99,10 @@ jobs:
           name="Agent-Daily-Tools-$DAILYTOOLS_VERSION-Windows-x64.zip"
           mv Agent-Daily-Tools-Windows-x64.zip "$name"
           shasum -a 256 "$name" > "$name.sha256"
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-update
+          path: build/windows-update
       - name: Create GitHub release draft
         env:
           GH_TOKEN: ${{ github.token }}
@@ -69,5 +110,5 @@ jobs:
         run: |
           gh release create "$GITHUB_REF_NAME" build/release/*.dmg build/release/*.sha256 \
             build/windows-release/*.zip build/windows-release/*.sha256 \
-            build/release/appcast.xml --repo "$GITHUB_REPOSITORY" --verify-tag \
+            build/windows-update/* build/release/appcast.xml --repo "$GITHUB_REPOSITORY" --verify-tag \
             --draft --title "$GITHUB_REF_NAME" --generate-notes

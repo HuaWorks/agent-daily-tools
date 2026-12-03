@@ -1,9 +1,7 @@
 import json
 import os
-import sqlite3
 import threading
-from collections import defaultdict
-from datetime import date, timedelta
+from datetime import date
 from pathlib import Path
 
 import wx
@@ -11,12 +9,24 @@ import wx.adv
 
 import launcher
 import quota
-from usage import SERVICES, compact, history, service, sync
+import updater
+from usage import SERVICES, compact, read_report
+
+DEFAULT_QUOTA_SERVICES = (*SERVICES[:-1], "Antigravity")
+QUOTA_SERVICES = (*DEFAULT_QUOTA_SERVICES, "智谱 GLM Coding Plan", "MiMo")
 
 TITLE = "Agent Daily Tools"
 DATA = Path(os.environ["LOCALAPPDATA"]) / TITLE
 DB = DATA / "usage.sqlite3"
 PREFS = DATA / "panel.json"
+TOOL_ICONS = Path(__file__).resolve().with_name("tool-icons")
+if not TOOL_ICONS.is_dir():
+    TOOL_ICONS = Path(__file__).resolve().parents[1] / "shared/tool-icons/light"
+
+TOOL_ICON_NAMES = {
+    "Claude Code": "claude", "Codex": "codex", "DeepSeek Harness": "deepseek",
+    "Cursor": "cursor", "Antigravity": "antigravity", "ZCode": "zcode",
+}
 
 
 def button(parent, label, action):
@@ -28,7 +38,7 @@ def button(parent, label, action):
 class Statistics(wx.Frame):
     def __init__(self, parent):
         super().__init__(parent, title="用量统计", size=(760, 560))
-        self.rows = []
+        self.report = {}
         self.SetMinSize((560, 400))
         panel = wx.Panel(self)
         layout = wx.BoxSizer(wx.VERTICAL)
@@ -67,32 +77,27 @@ class Statistics(wx.Frame):
             view.SetItem(i, col, text)
 
     def render(self):
-        start = (date.today() - timedelta(days=(6, 29, 0)[self.period.GetSelection()])).isoformat()
-        kind = self.kind.GetStringSelection()
-        self.filtered = [r for r in self.rows if (self.period.GetSelection() == 2 or r[0] >= start)
-                         and (kind == "全部服务" or service(r[1]) == kind)]
-        daily = defaultdict(lambda: [0, 0])
-        for day, _, total, cache in self.filtered:
-            daily[day][0] += total
-            daily[day][1] += cache
-        maximum = max((v[0] for v in daily.values()), default=1)
+        period = ("week", "month", "all")[self.period.GetSelection()]
+        interval = self.report.get("periods", {}).get(period, {})
+        kind = self.kind.GetStringSelection() if self.kind.GetSelection() else "all"
+        self.summary = interval.get("summary", {}).get(kind, {})
+        self.daily = {day: groups[kind] for day, groups in self.report.get("days", {}).items()
+                      if day >= interval.get("start", "") and kind in groups}
+        maximum = max((v["total"] for v in self.daily.values()), default=1)
         self.days.DeleteAllItems()
-        for day, (total, cache) in sorted(daily.items(), reverse=True):
+        for day, bucket in sorted(self.daily.items(), reverse=True):
+            total, cache = bucket["total"], bucket["cacheRead"]
             self.insert(self.days, (day, "▰" * max(1, round(14 * total / maximum)), f"{total:,}", f"{cache:,}"))
-        self.total.SetLabel("合计 " + compact(sum(v[0] for v in daily.values())) + " Token")
+        self.total.SetLabel("合计 " + compact(self.summary.get("total", 0)) + " Token")
         self.details(None)
         self.Layout()
 
     def details(self, selected):
         self.heading.SetLabel((selected or "整个时段") + " · 模型用量")
-        grouped = defaultdict(lambda: [0, 0])
-        for day, model, total, cache in self.filtered:
-            if selected is None or day == selected:
-                grouped[model][0] += total
-                grouped[model][1] += cache
+        bucket = self.daily.get(selected, {}) if selected else self.summary
         self.models.DeleteAllItems()
-        for model, (total, cache) in sorted(grouped.items(), key=lambda item: -item[1][0]):
-            self.insert(self.models, (model, f"{total:,}", f"{cache:,}"))
+        for row in bucket.get("models", []):
+            self.insert(self.models, (row["model"], f"{row['total']:,}", f"{row['cacheRead']:,}"))
 
 
 class Tray(wx.adv.TaskBarIcon):
@@ -104,9 +109,16 @@ class Tray(wx.adv.TaskBarIcon):
 
     def CreatePopupMenu(self):
         menu = wx.Menu()
-        for label, fn in (("显示面板", self.frame.restore), ("用量统计", self.frame.statistics), ("退出", self.frame.quit)):
+        for label, fn in (("显示面板", self.frame.restore), ("用量统计", self.frame.statistics), ("检查更新…", self.frame.check_update)):
             item = menu.Append(wx.ID_ANY, label)
             menu.Bind(wx.EVT_MENU, lambda _, action=fn: action(), item)
+        if self.frame.updater:
+            automatic = menu.AppendCheckItem(wx.ID_ANY, "自动检查更新")
+            automatic.Check(self.frame.prefs.get("automaticUpdates", True))
+            menu.Bind(wx.EVT_MENU, lambda event: self.frame.set_automatic(event.IsChecked()), automatic)
+        menu.AppendSeparator()
+        quit_item = menu.Append(wx.ID_ANY, "退出")
+        menu.Bind(wx.EVT_MENU, lambda _: self.frame.quit(), quit_item)
         return menu
 
 
@@ -114,30 +126,35 @@ class Board(wx.Frame):
     def __init__(self, offline=False):
         super().__init__(None, title=TITLE, style=wx.DEFAULT_FRAME_STYLE & ~wx.MAXIMIZE_BOX)
         self.prefs = quota.read_json(PREFS)
-        self.order = list(dict.fromkeys(s for s in self.prefs.get("services", SERVICES[:-1]) if s in SERVICES))
+        self.order = list(dict.fromkeys(s for s in self.prefs.get("services", DEFAULT_QUOTA_SERVICES) if s in QUOTA_SERVICES))
         self.paths = self.prefs.get("paths", {})
         self.small = self.prefs.get("collapsed", False)
         self.SetWindowStyleFlag(self.GetWindowStyleFlag() | wx.STAY_ON_TOP)
-        self.rows, self.quotas, self.jobs = [], {}, set()
+        self.report, self.quotas, self.jobs = {}, {}, set()
         self.stats = None
         self.closing = False
         self.apps = {}
         self.tools = {}
-        self.last_icons = {}
         self.offline = offline
         self.SetIcon(wx.ArtProvider.GetIcon(wx.ART_REPORT_VIEW, wx.ART_FRAME_ICON, (32, 32)))
         panel = self.panel = wx.Panel(self)
         layout = wx.BoxSizer(wx.VERTICAL)
-        tools = wx.BoxSizer(wx.HORIZONTAL)
+        tools = wx.GridSizer(cols=3, vgap=4, hgap=4)
         for name in launcher.TOOLS:
-            control = button(panel, {"Claude Code":"Cl", "Codex":"Cx", "DeepSeek Harness":"DS", "Cursor":"Cu"}[name],
+            control = button(panel, {"Claude Code":"Cl", "Codex":"Cx", "DeepSeek Harness":"DS", "Cursor":"Cu", "Antigravity":"Ag", "ZCode":"Zc"}[name],
                              lambda n=name: self.activate(n))
             control.SetMinSize((48, 33))
+            icon = TOOL_ICONS / (TOOL_ICON_NAMES[name] + ".png")
+            if icon.is_file():
+                image = wx.Image(str(icon), wx.BITMAP_TYPE_PNG)
+                if image.IsOk():
+                    size = self.FromDIP(24)
+                    control.SetBitmap(wx.Bitmap(image.Scale(size, size, wx.IMAGE_QUALITY_HIGH)))
+                    control.SetLabel("")
             control.SetToolTip(name + " · 点击切换，右键选择程序")
             control.Bind(wx.EVT_CONTEXT_MENU, lambda _, n=name: self.choose(n))
             self.tools[name] = control
-            tools.Add(control, 1, wx.RIGHT, 4)
-        tools.Add(button(panel, "统计", self.statistics), 0, wx.ALIGN_CENTER_VERTICAL)
+            tools.Add(control, 0, wx.EXPAND)
         layout.Add(tools, 0, wx.EXPAND | wx.ALL, 10)
         self.card_area = wx.ScrolledWindow(panel, style=wx.VSCROLL)
         self.card_area.SetScrollRate(0, self.FromDIP(12))
@@ -147,12 +164,14 @@ class Board(wx.Frame):
         actions = wx.BoxSizer(wx.HORIZONTAL)
         self.status = wx.StaticText(panel, label="")
         actions.Add(self.status, 1, wx.ALIGN_CENTER_VERTICAL)
-        for label, fn in (("＋", self.add), ("刷新", self.refresh)):
+        for label, fn in (("统计", self.statistics), ("＋", self.add), ("刷新", self.refresh)):
             actions.Add(button(panel, label, fn), 0, wx.RIGHT, 4)
         self.collapse = button(panel, "", self.toggle)
         actions.Add(self.collapse)
         layout.Add(actions, 0, wx.EXPAND | wx.ALL, 10)
         panel.SetSizer(layout)
+        self.updater = None
+        self.update_error = ""
         self.tray = Tray(self)
         self.Bind(wx.EVT_CLOSE, self.on_close)
         self.refresh_timer = wx.Timer(self)
@@ -170,9 +189,9 @@ class Board(wx.Frame):
         self.SetPosition(point)
         if not offline:
             try:
-                self.rows = history(DB)
+                self.report = read_report("history", DB)
                 self.render()
-            except (OSError, sqlite3.Error):
+            except (OSError, ValueError):
                 self.status.SetLabel("暂时无法读取用量历史")
             self.job("applications", launcher.start_apps, self.discovered)
             self.refresh()
@@ -202,21 +221,22 @@ class Board(wx.Frame):
         self.panel.Freeze()
         try:
             self.cards.Clear(delete_windows=True)
-            today = date.today().isoformat()
+            today = self.report.get("today")
             for name in self.order:
-                rows = [r for r in self.rows if r[0] == today and service(r[1]) == name]
+                bucket = self.report.get("days", {}).get(today, {}).get(name, {})
+                rows = bucket.get("models", [])
                 line = wx.BoxSizer(wx.HORIZONTAL)
                 title = wx.StaticText(self.card_area, label=name)
                 title.SetFont(title.GetFont().Bold())
                 line.Add(title, 1, wx.ALIGN_CENTER_VERTICAL)
-                line.Add(wx.StaticText(self.card_area, label="今日 " + compact(sum(r[2] for r in rows)) + " Token"), 0, wx.ALIGN_CENTER_VERTICAL | wx.RIGHT, 6)
+                line.Add(wx.StaticText(self.card_area, label="今日 " + compact(bucket.get("total", 0)) + " Token"), 0, wx.ALIGN_CENTER_VERTICAL | wx.RIGHT, 6)
                 more = button(self.card_area, "⋯", lambda n=name: self.manage(n))
                 line.Add(more)
                 self.cards.Add(line, 0, wx.EXPAND | wx.TOP, 4)
                 if not self.small:
                     text = self.quotas.get(name, "正在查询…")
                     if rows:
-                        text += "\n" + "  ·  ".join(f"{m}  {compact(n)}" for _, m, n, _ in rows)
+                        text += "\n" + "  ·  ".join(f"{r['model']}  {compact(r['total'])}" for r in rows)
                     detail = wx.StaticText(self.card_area, label=text)
                     detail.Wrap(self.FromDIP(360))
                     self.cards.Add(detail, 0, wx.EXPAND | wx.TOP | wx.BOTTOM, 4)
@@ -259,7 +279,7 @@ class Board(wx.Frame):
             self.save()
             self.render()
             self.query(name)
-        self.menu([(n, lambda name=n: append(name)) for n in SERVICES if n not in self.order]
+        self.menu([(n, lambda name=n: append(name)) for n in QUOTA_SERVICES if n not in self.order]
                   or [("所有卡片均已显示", lambda: None)])
 
     def choose(self, name):
@@ -283,17 +303,6 @@ class Board(wx.Frame):
         running = launcher.windows(self.paths)
         for name, control in self.tools.items():
             active = running.get(name)
-            path = active[1] if active else self.paths.get(name)
-            if path and self.last_icons.get(name) != path:
-                try:
-                    icon = wx.Icon(wx.IconLocation(path))
-                    if icon.IsOk():
-                        bitmap = wx.Bitmap(icon).ConvertToImage().Scale(22, 22, wx.IMAGE_QUALITY_HIGH)
-                        control.SetBitmap(wx.Bitmap(bitmap))
-                        control.SetLabel("")
-                        self.last_icons[name] = path
-                except (RuntimeError, OSError):
-                    pass
             control.SetBackgroundColour("#80cfb5" if active else "#d6d8db")
             control.SetToolTip(name + (" · 已启动" if active else " · 未找到已打开的窗口") + " · 右键选择程序")
             control.Refresh()
@@ -327,19 +336,17 @@ class Board(wx.Frame):
             self.job(name, lambda: quota.query(name), done)
 
     def refresh(self):
-        def read():
-            errors = sync(DB)
-            return history(DB), errors
         def done(value):
-            self.rows, errors = value
+            self.report = value
+            errors = value["issues"]
             self.status.SetLabel("部分日志未同步" if errors else "")
             self.status.SetToolTip("、".join(errors))
             self.render()
             if self.stats:
-                self.stats.rows = self.rows
+                self.stats.report = self.report
                 self.stats.render()
         self.status.SetLabel("同步用量中…")
-        self.job("usage", read, done)
+        self.job("usage", lambda: read_report("sync", DB), done)
         for name in self.order:
             self.query(name)
 
@@ -350,10 +357,34 @@ class Board(wx.Frame):
                 self.stats = None
                 event.Skip()
             self.stats.Bind(wx.EVT_CLOSE, closed)
-        self.stats.rows = self.rows
+        self.stats.report = self.report
         self.stats.render()
         self.stats.Show()
         self.stats.Raise()
+
+    def start_updater(self):
+        try:
+            self.updater = updater.installed_updater(
+                lambda: wx.CallAfter(self.quit), lambda: not self.closing and "usage" not in self.jobs,
+                self.prefs.get("automaticUpdates", True))
+        except (OSError, ValueError, KeyError, AttributeError, TypeError):
+            self.update_error = "更新组件无法启动，请重新安装 Windows 安装版。"
+
+    def check_update(self):
+        if self.updater:
+            self.updater.check()
+        elif self.update_error:
+            wx.MessageBox(self.update_error, TITLE, wx.OK | wx.ICON_ERROR, self)
+        else:
+            answer = wx.MessageBox("便携版可手动下载新版。要打开发布页获取支持自动更新的安装版吗？",
+                                   TITLE, wx.YES_NO | wx.ICON_QUESTION, self)
+            if answer == wx.YES:
+                wx.LaunchDefaultBrowser(updater.RELEASES)
+
+    def set_automatic(self, enabled):
+        self.updater.set_automatic(enabled)
+        self.prefs["automaticUpdates"] = enabled
+        self.save()
 
     def on_close(self, event):
         if event.CanVeto() and not self.closing and self.tray.IsIconInstalled():
@@ -370,6 +401,9 @@ class Board(wx.Frame):
         self.save()
         self.tools_timer.Stop()
         self.refresh_timer.Stop()
+        if self.updater:
+            self.updater.close()
+            self.updater = None
         self.tray.RemoveIcon()
         self.tray.Destroy()
         self.Destroy()
@@ -387,9 +421,24 @@ def main(smoke=False):
         return
     frame = Board(offline=smoke)
     frame.Show()
+    if not smoke:
+        frame.start_updater()
     if smoke:
+        menu = frame.tray.CreatePopupMenu()
+        try:
+            assert any(item.GetItemLabelText() == "检查更新…" for item in menu.GetMenuItems())
+        finally:
+            menu.Destroy()
         frame.tool_state()
-        frame.rows = [(date.today().isoformat(), "deepseek-flash", 180, 60)]
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            file = home / ".claude/projects/demo/session.jsonl"
+            file.parent.mkdir(parents=True)
+            stamp = date.today().isoformat() + "T00:00:00"
+            file.write_text(json.dumps({"type":"assistant", "timestamp":stamp, "message":{"id":"fixture",
+                            "model":"deepseek-flash", "usage":{"input_tokens":120,"cache_read_input_tokens":60}}}))
+            frame.report = read_report("sync", home / "history.db", home=home, isolate=True)
         frame.toggle()
         frame.statistics()
         frame.stats.kind.SetStringSelection("DeepSeek")

@@ -2,6 +2,8 @@
 import hashlib
 import io
 import json
+import subprocess
+import sys
 from pathlib import Path
 from urllib.request import urlopen
 from zipfile import ZipFile, ZIP_DEFLATED
@@ -41,6 +43,10 @@ def fetch(name, digest):
 def build():
     CACHE.mkdir(parents=True, exist_ok=True)
     archives = [fetch(name, digest) for name, digest in FILES.items()]
+    helper = ROOT / "build/windows-core/usage-core.exe"
+    notices = helper.with_name("usage-core-LICENSE.txt")
+    subprocess.run([sys.executable, str(ROOT / "scripts/build-usage-core.py"), "windows", "amd64",
+                    str(helper), str(notices)], check=True)
     temp = OUTPUT.with_suffix(".tmp")
     with ZipFile(temp, "w", compression=ZIP_DEFLATED) as out:
         for path in archives:
@@ -72,8 +78,14 @@ except Exception as exc:
                     if entry.startswith("numpy.libs/msvcp140-") and entry.endswith(".dll"):
                         out.writestr("runtime/msvcp140.dll", data)
         out.writestr("runtime/python314._pth", "python314.zip\n.\n")
-        for name in ("panel", "usage", "quota", "launcher"):
+        for name in ("panel", "usage", "quota", "launcher", "updater"):
             out.write(ROOT / f"windows/{name}.py", f"runtime/{name}.py")
+        icons = ROOT / "shared/tool-icons"
+        for icon in sorted((icons / "light").glob("*.png")):
+            out.write(icon, f"runtime/tool-icons/{icon.name}")
+        out.write(icons / "LobeIcons-LICENSE.txt", "licenses/LobeIcons-LICENSE.txt")
+        out.write(helper, "runtime/usage-core.exe")
+        out.write(notices, "licenses/usage-core.txt")
         out.write(ROOT / "LICENSE", "licenses/Agent-Daily-Tools.txt")
     with ZipFile(temp) as result:
         if result.testzip():

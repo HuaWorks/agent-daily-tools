@@ -21,7 +21,7 @@ struct QuotaSection: View {
         VStack(alignment: .leading, spacing: 9) {
             ForEach(board.layout, id: \.self) { service in
                 QuotaCard(board: board, service: service, state: board.cards[service] ?? CardState(),
-                          models: board.dailyUsage?.models(for: service) ?? [])
+                          models: board.usageReport?.todayUsage(for: service).models ?? [])
             }
         }
     }
@@ -30,13 +30,13 @@ struct QuotaSection: View {
         if board.layout.isEmpty {
             AddServiceMenu(board: board)
         } else if board.collapsed {
-            let maxHeight = max(180, (NSScreen.screens.map { $0.visibleFrame.height }.min() ?? 800) - 185)
+            let maxHeight = max(180, (NSScreen.screens.map { $0.visibleFrame.height }.min() ?? 800) - 141 - ToolShortcuts.height)
             ViewThatFits(in: .vertical) {
                 compactCards.fixedSize(horizontal: false, vertical: true)
                 ScrollView { compactCards }.frame(height: maxHeight)
             }.frame(maxHeight: maxHeight)
         } else {
-            let maxHeight = max(180, (NSScreen.screens.map { $0.visibleFrame.height }.min() ?? 800) - 185)
+            let maxHeight = max(180, (NSScreen.screens.map { $0.visibleFrame.height }.min() ?? 800) - 141 - ToolShortcuts.height)
             ViewThatFits(in: .vertical) {
                 cards.fixedSize(horizontal: false, vertical: true)
                 ScrollView { cards }.frame(height: maxHeight)
@@ -66,7 +66,7 @@ struct QuotaSection: View {
                         CardActions(board: board, service: service)
                     }
                     Text(summary(service)).monospacedDigit().foregroundStyle(.secondary)
-                    let count = board.dailyUsage?.total(for: service)
+                    let count = board.usageReport?.todayUsage(for: service).total
                     let amount = count.map(DailyUsage.compactCount) ?? "—"
                     Text("今日 \(amount) Token")
                         .monospacedDigit()

@@ -31,7 +31,7 @@ struct DailyToolsPanel: View {
                 .help(board.collapsed ? "展开面板" : "折叠面板")
                 .accessibilityLabel(board.collapsed ? "展开面板" : "折叠面板")
             }
-            ToolShortcuts().frame(height: 44)
+            ToolShortcuts().frame(height: ToolShortcuts.height)
             QuotaSection(board: board)
         }
         .padding(14).frame(width: 310).fixedSize(horizontal: false, vertical: true)

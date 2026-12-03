@@ -5,12 +5,27 @@ enum Tool: String, CaseIterable {
     case codex = "Codex"
     case deepSeek = "DeepSeek Harness"
     case cursor = "Cursor"
+    case antigravity = "Antigravity"
+    case zcode = "ZCode"
+
+    var iconName: String {
+        switch self {
+        case .claude: return "claude"
+        case .codex: return "codex"
+        case .deepSeek: return "deepseek"
+        case .cursor: return "cursor"
+        case .antigravity: return "antigravity"
+        case .zcode: return "zcode"
+        }
+    }
 
     var bundleID: String {
         switch self {
         case .claude: return "com.anthropic.claudefordesktop"
         case .codex: return "com.openai.codex"
         case .deepSeek: return "com.deepseek.dsh"
+        case .zcode: return "dev.zcode.app"
+        case .antigravity: return "com.google.antigravity"
         case .cursor: return "com.todesktop.230313mzl4w4u92"
         }
     }

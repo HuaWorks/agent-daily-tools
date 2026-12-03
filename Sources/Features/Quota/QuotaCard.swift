@@ -24,6 +24,8 @@ struct QuotaCard: View {
         switch service {
         case .codex: return Color(red: 0.36, green: 0.72, blue: 0.66)
         case .claude: return Color(red: 0.94, green: 0.61, blue: 0.44)
+        case .antigravity: return .indigo
+        case .zhipu: return .purple
         case .grok: return .cyan
         case .mimo: return Color(red: 0.99, green: 0.70, blue: 0.33)
         case .deepSeek: return Color(red: 0.50, green: 0.68, blue: 1.0)

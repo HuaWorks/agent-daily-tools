@@ -2,7 +2,10 @@ import SwiftUI
 import Charts
 
 private enum UsagePeriod: String, CaseIterable {
-    case week = "近 7 天", month = "近 30 天", all = "全部"
+    case week, month, all
+    var title: String {
+        switch self { case .week: return "近 7 天"; case .month: return "近 30 天"; case .all: return "全部" }
+    }
 }
 
 struct UsageStatisticsView: View {
@@ -14,37 +17,37 @@ struct UsageStatisticsView: View {
 
     var body: some View {
         let calendar = Calendar.current
-        let today = calendar.startOfDay(for: Date())
-        let start: Date = {
-            switch period {
-            case .week: return calendar.date(byAdding: .day, value: -6, to: today)!
-            case .month: return calendar.date(byAdding: .day, value: -29, to: today)!
-            case .all: return board.history.first?.day ?? today
-            }
-        }()
+        let report = board.usageReport
+        let range = report?.periods[period.rawValue]
+        let group = service?.rawValue ?? "all"
+        let totals = range?.summary[group] ?? .empty
+        let today = report.flatMap { UsageReport.dayFormat.date(from: $0.today) } ?? calendar.startOfDay(for: Date())
+        let start = range.flatMap { UsageReport.dayFormat.date(from: $0.start) } ?? today
         let end = calendar.date(byAdding: .day, value: 1, to: today)!
-        let rows = board.history.filter { $0.day >= start && $0.day < end && (service == nil || $0.usage.service == service) }
-        let days = Dictionary(grouping: rows, by: \.day).mapValues { $0.reduce(Int64(0)) { $0 + $1.usage.total } }
-        let details = selectedDay.map { day in rows.filter { $0.day == day } } ?? rows
-        let models = DailyUsage.aggregate(details.map(\.usage)).models
+        let days: [Date: DailyUsage] = Dictionary(uniqueKeysWithValues: (report?.days ?? [:]).compactMap { key, groups in
+            guard key >= (range?.start ?? ""), let day = UsageReport.dayFormat.date(from: key),
+                  let usage = groups[group] else { return nil }
+            return (day, usage)
+        })
+        let models = selectedDay.map { days[$0]?.models ?? [] } ?? totals.models
 
         VStack(alignment: .leading, spacing: 16) {
             HStack {
                 Picker("统计时段", selection: $period) {
-                    ForEach(UsagePeriod.allCases, id: \.self) { Text($0.rawValue) }
+                    ForEach(UsagePeriod.allCases, id: \.self) { Text($0.title) }
                 }.pickerStyle(.segmented).labelsHidden().frame(width: 220)
                 Spacer()
                 Picker("服务", selection: $service) {
                     Text("全部服务").tag(nil as Service?)
-                    ForEach(Service.allCases, id: \.self) { Text($0.title).tag(Optional($0)) }
+                    ForEach(Service.allCases.filter { $0 != .antigravity && $0 != .zhipu }, id: \.self) { Text($0.title).tag(Optional($0)) }
                 }.labelsHidden().fixedSize()
             }
             HStack(spacing: 40) {
-                metric("Token 总量", rows.reduce(0) { $0 + $1.usage.total })
-                metric("其中缓存读取", rows.reduce(0) { $0 + $1.usage.cacheRead })
+                metric("Token 总量", totals.total)
+                metric("其中缓存读取", totals.cacheRead)
                 metric("有用量的天数", Int64(days.count))
             }
-            if let error = board.historyError {
+            if let error = board.usageError {
                 Text(error).foregroundStyle(.orange).font(.callout)
             }
             if board.readingUsage {
@@ -52,7 +55,7 @@ struct UsageStatisticsView: View {
             }
             Chart {
                 ForEach(days.keys.sorted(), id: \.self) { day in
-                    BarMark(x: .value("日期", day, unit: .day), y: .value("Token", days[day] ?? 0))
+                    BarMark(x: .value("日期", day, unit: .day), y: .value("Token", days[day]?.total ?? 0))
                         .foregroundStyle(tint.opacity(selectedDay == nil || selectedDay == day ? 1 : 0.4))
                 }
             }

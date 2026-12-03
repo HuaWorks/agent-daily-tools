@@ -139,7 +139,9 @@ enum DailyToolsApp {
 
 if CommandLine.arguments.contains("--usage-today") {
     do {
-        let usage = try DailyUsage.read()
+        let report = try UsageReport.read("today")
+        guard report.issues.isEmpty else { throw QueryError.message("部分日志未同步：" + report.issues.joined(separator: "、")) }
+        let usage = report.todayUsage(for: nil)
         print("今日 Token", usage.total, "其中缓存读取", usage.cacheRead)
         for row in usage.models { print(row.model, row.total) }
     } catch {
@@ -156,6 +158,13 @@ if CommandLine.arguments.contains("--usage-today") {
             do {
                 let q = try await query(service)
                 print(service.rawValue, q.windows.map { "\($0.label)剩余 \($0.remaining)%" }.joined(separator: "，"), q.credit ?? "", service == .codex ? "可用重置 " + (q.resetCount.map { "\($0) 次" } ?? "暂未获取") : "")
+                if service == .antigravity {
+                    for window in q.windows {
+                        if let reset = window.reset {
+                            print(window.label, "重置时间", reset.formatted(date: .numeric, time: .shortened))
+                        }
+                    }
+                }
                 if let plan = q.plan {
                     print("剩余积分", plan.remaining, "本期总积分", plan.total, "周期结束",
                           plan.end?.formatted(date: .numeric, time: .shortened) ?? "未提供")

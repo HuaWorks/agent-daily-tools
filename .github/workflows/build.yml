@@ -10,11 +10,18 @@ permissions:
 
 jobs:
   build:
-    runs-on: macos-15
+    runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: shared/usage/go.mod
+          cache-dependency-path: shared/usage/go.sum
+      - name: Test shared usage rules and database compatibility
+        working-directory: shared/usage
+        run: go test ./...
       - name: Build universal macOS app and DMG
         env:
           DAILYTOOLS_UNIVERSAL: '1'
@@ -22,6 +29,8 @@ jobs:
           ./build.sh
           architectures=$(lipo -archs 'build/Agent Daily Tools.app/Contents/MacOS/QuotaBoard')
           [[ "$architectures" == 'x86_64 arm64' || "$architectures" == 'arm64 x86_64' ]]
+          lipo -archs 'build/Agent Daily Tools.app/Contents/MacOS/usage-core' | grep -Eq '^(arm64 x86_64|x86_64 arm64)$'
+          python3 scripts/check-packaged-usage.py 'build/Agent Daily Tools.app'
           ./scripts/package-dmg.sh build/Agent-Daily-Tools-test.dmg
           hdiutil verify build/Agent-Daily-Tools-test.dmg
       - uses: actions/upload-artifact@v4

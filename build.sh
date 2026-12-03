@@ -21,20 +21,30 @@ fi
 
 mkdir -p build/module-cache
 executables=()
+helpers=()
 for arch in "${architectures[@]}"; do
     target="$arch-apple-macos13.0"
-    clang -O2 -target "$target" -c Vendor/zstd/zstddeclib.c -o "build/zstddeclib-$arch.o"
+    goarch="$arch"
+    [[ "$arch" != x86_64 ]] || goarch=amd64
+    helper="build/usage-core-$arch"
+    python3 scripts/build-usage-core.py darwin "$goarch" "$helper" build/usage-core-LICENSE.txt
+    helpers+=("$helper")
     executable="build/QuotaBoard-$arch"
     swiftc -swift-version 5 -O -target "$target" -module-cache-path "$PWD/build/module-cache" \
-        -I Sources/CZstd -Xcc "-I$PWD/Vendor/zstd" "${swift_flags[@]}" \
-        Sources/**/*.swift "build/zstddeclib-$arch.o" -o "$executable"
+        "${swift_flags[@]}" \
+        Sources/**/*.swift -o "$executable"
     executables+=("$executable")
 done
 
 mkdir -p "$bundle/MacOS" "$bundle/Resources"
 lipo -create "${executables[@]}" -output "$bundle/MacOS/QuotaBoard"
-cp Vendor/zstd/LICENSE "$bundle/Resources/zstd-LICENSE.txt"
+lipo -create "${helpers[@]}" -output "$bundle/MacOS/usage-core"
+cp build/usage-core-LICENSE.txt "$bundle/Resources/usage-core-LICENSE.txt"
+rm -f "$bundle/Resources/zstd-LICENSE.txt"
 cp LICENSE "$bundle/Resources/LICENSE.txt"
+mkdir -p "$bundle/Resources/ToolIcons"
+cp shared/tool-icons/dark/*.png "$bundle/Resources/ToolIcons/"
+cp shared/tool-icons/LobeIcons-LICENSE.txt "$bundle/Resources/"
 plist="$bundle/Info.plist"
 cp Info.plist "$plist"
 if [[ -n ${DAILYTOOLS_VERSION:-} ]]; then
@@ -68,5 +78,6 @@ if [[ -n "$sparkle" ]]; then
     done
     sign "$framework"
 fi
+sign "$bundle/MacOS/usage-core"
 sign "$app"
 codesign --verify --deep --strict "$app"
