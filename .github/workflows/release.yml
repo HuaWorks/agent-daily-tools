@@ -12,7 +12,7 @@ permissions:
 
 jobs:
   release:
-    uses: HuaWorks/macos-release-workflows/.github/workflows/release.yml@1da998cc2f61fcb77629de571144fcdd745fa02e
+    uses: HuaWorks/macos-release-workflows/.github/workflows/release.yml@df38855ef631ca065e0d858b05cfd6e663063bbb
     with:
       app-path: build/Agent Daily Tools.app
       asset-prefix: Agent-Daily-Tools
