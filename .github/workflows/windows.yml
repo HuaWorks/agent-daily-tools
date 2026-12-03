@@ -1,0 +1,37 @@
+name: Windows portable build
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.14'
+      - run: python -m unittest discover -s windows -p test_*.py
+      - run: python windows/package.py
+      - name: Open the packaged panel and statistics window
+        shell: pwsh
+        run: |
+          $target = Join-Path $env:RUNNER_TEMP '便携版 Daily Tools'
+          Expand-Archive 'build/Agent-Daily-Tools-Windows-x64.zip' $target
+          $env:LOCALAPPDATA = Join-Path $env:RUNNER_TEMP 'Daily Tools Smoke Data'
+          $process = Start-Process (Join-Path $target 'Agent Daily Tools.exe') -ArgumentList '--smoke' -PassThru
+          if (!$process.WaitForExit(30000)) { $process.Kill(); throw 'UI smoke test timed out' }
+          if ($process.ExitCode -ne 0) { throw "UI smoke test failed ($($process.ExitCode))" }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: agent-daily-tools-windows-x64
+          path: build/Agent-Daily-Tools-Windows-x64.zip
+          if-no-files-found: error

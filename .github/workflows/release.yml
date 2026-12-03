@@ -1,4 +1,4 @@
-name: macOS release draft
+name: macOS and Windows release draft
 on:
   push:
     tags: ['v*']
@@ -11,7 +11,11 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  windows:
+    uses: ./.github/workflows/windows.yml
+
   release:
+    needs: windows
     runs-on: macos-15
     timeout-minutes: 60
     environment: macos-release
@@ -47,11 +51,23 @@ jobs:
           SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
         shell: bash
         run: ./scripts/sign-appcast.sh
+      - name: Download tested Windows portable build
+        uses: actions/download-artifact@v4
+        with:
+          name: agent-daily-tools-windows-x64
+          path: build/windows-release
+      - name: Prepare Windows release asset
+        working-directory: build/windows-release
+        run: |
+          name="Agent-Daily-Tools-$DAILYTOOLS_VERSION-Windows-x64.zip"
+          mv Agent-Daily-Tools-Windows-x64.zip "$name"
+          shasum -a 256 "$name" > "$name.sha256"
       - name: Create GitHub release draft
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
           gh release create "$GITHUB_REF_NAME" build/release/*.dmg build/release/*.sha256 \
+            build/windows-release/*.zip build/windows-release/*.sha256 \
             build/release/appcast.xml --repo "$GITHUB_REPOSITORY" --verify-tag \
             --draft --title "$GITHUB_REF_NAME" --generate-notes

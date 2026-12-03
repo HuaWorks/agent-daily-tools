@@ -1,21 +1,35 @@
 # Agent Daily Tools
 
-**A macOS menu bar panel for switching AI coding tools, checking account limits, and seeing today's token usage.**
+**A desktop panel for macOS and Windows for switching AI coding tools, checking account limits, and seeing today's token usage.**
 
 If you use more than one coding agent, keep your tools and usage in a single floating panel. Open the agent you need, see which account is close to its limit, and check how many tokens you used today.
 
-[简体中文](README.zh-CN.md) · [Build from source](#get-started) · [Report an issue](https://github.com/HuaWorks/agent-daily-tools/issues)
+[简体中文](README.zh-CN.md) · [macOS](#macos) · [Windows](#windows) · [Report an issue](https://github.com/HuaWorks/agent-daily-tools/issues)
+
+| Platform | Package | Launcher status |
+| --- | --- | --- |
+| macOS 13+, Apple Silicon and Intel | Universal DMG | Shows running apps and session activity where supported |
+| Windows 10/11 x64 (preview) | Portable ZIP | Highlights tools with open windows |
+
+Both editions run independently of CC Switch and store usage history locally in SQLite. The interface is in Simplified Chinese.
 
 ## What it does
 
 - **Switch tools in one click.** Open or focus Claude Code, Codex, DeepSeek Harness, and Cursor. The shortcut row shows which apps are running, with activity indicators where supported.
 - **Check quotas and balances.** See Codex and Claude usage limits, Grok usage, DeepSeek balances, and Xiaomi MiMo Token Plan credits. Add, remove, and reorder service cards.
 - **See today's local token usage.** View totals by model, including cached reads where the logs provide them. Supported local sources include Codex, Claude Code, DeepSeek Harness, Grok CLI, MiMo Code, and OpenCode.
-- **Keep the panel where you need it.** Drag it into place, pin it above other windows, or hide it from the menu bar.
+- **Explore usage history.** Open the statistics window to see daily tokens over the last 7 days, 30 days, or all time. Filter by service or click a day for model totals. History is stored locally in SQLite, starting with available records from the past 30 days.
+- **Keep the panel where you need it.** Drag the floating panel into place. Reopen it from the macOS menu bar or the Windows system tray.
 
-## Get started
+## Windows
 
-Requires **macOS 13 or later** on Apple Silicon or Intel. The interface is currently in Simplified Chinese.
+On Windows 10/11 x64, extract the entire Windows x64 portable ZIP and double-click `Agent Daily Tools.exe`. Click a tool to open or focus its native Windows window, or right-click to select its executable. Closing the panel keeps it in the system tray. Use **统计** to explore local token history. The SQLite database lives in `%LOCALAPPDATA%\Agent Daily Tools\usage.sqlite3`.
+
+Codex and Claude use CLI sign-in files, Grok uses the installed CLI, and DeepSeek and MiMo read the `DEEPSEEK_API_KEY` and `MIMO_API_KEY` environment variables. MiMo is opt-in. The launcher highlights detected windows. This edition reads native Windows client data. Run `python windows/package.py` to build the portable zip. The Windows CI workflow smoke-tests the packaged executable.
+
+## macOS
+
+Requires **macOS 13 or later** on Apple Silicon or Intel.
 
 **Build from source** with Xcode Command Line Tools installed. Run `xcode-select --install` first if you need them.
 
@@ -28,7 +42,7 @@ open "build/Agent Daily Tools.app"
 
 **Prefer a DMG?** The first signed release is pending. GitHub users can download a test DMG from a successful Actions build. macOS may block these test builds under Gatekeeper. Stable installers and in-app updates will be available through GitHub Releases once the first signed release is published. [Test builds](https://github.com/HuaWorks/agent-daily-tools/actions/workflows/build.yml) · [Releases](https://github.com/HuaWorks/agent-daily-tools/releases)
 
-## Set up your services
+## Set up your services on macOS
 
 | Service | Setup |
 | --- | --- |
@@ -41,14 +55,14 @@ The menu bar icon lets you show or hide the panel and refresh its data. Use the 
 
 ## Data and privacy
 
-The app calculates daily token usage on your Mac from supported clients' local session files and databases. For quota and balance checks, it uses your existing sign-in credentials or API key to query the relevant provider. API keys entered in the app are stored in your macOS Keychain. The usage figures describe records available on this Mac.
+The app calculates daily token usage on your computer from supported clients' local session files and databases. For quota and balance checks, it uses your existing sign-in credentials or API key to query the relevant provider. On macOS, API keys entered in the panel are stored in Keychain. The Windows edition reads API keys from environment variables.
 
 ## Contribute
 
-Bug reports, usability feedback, and pull requests are welcome. For a bug, include your macOS version, the affected tool, and what you expected to happen. Redact account details, API keys, and session contents from logs or screenshots. [Open an issue](https://github.com/HuaWorks/agent-daily-tools/issues/new)
+Bug reports, usability feedback, and pull requests are welcome. For a bug, include your operating system and version, the affected tool, and what you expected to happen. Redact account details, API keys, and session contents from logs or screenshots. [Open an issue](https://github.com/HuaWorks/agent-daily-tools/issues/new)
 
-App and menu bar code live in `Sources/App/`. Launcher, quota, and token usage code live in `Sources/Features/`. Build with `./build.sh` and check the changed behavior in the panel before submitting a PR. [Maintainer release guide (中文)](docs/releasing.md)
+The Windows panel, usage reader, and packaging script live in `windows/`. Run `python -m unittest discover -s windows` with Python 3.14 to test usage collection. macOS app and menu bar code live in `Sources/App/`. Launcher, quota, and token usage code live in `Sources/Features/`. Build with `./build.sh` and check the changed behavior in the panel before submitting a PR. [Maintainer release guide (中文)](docs/releasing.md)
 
 ## License
 
-MIT for the project source. The bundled Zstandard decompression code is distributed under BSD 3-Clause. [MIT license](LICENSE) · [Zstandard license](Vendor/zstd/LICENSE)
+The macOS and Windows application source uses the MIT license. The Windows ZIP includes the licenses of the bundled Python runtime, wxPython, NumPy, and distlib launcher. The bundled Zstandard decompression code is distributed under BSD 3-Clause. [MIT license](LICENSE) · [Zstandard license](Vendor/zstd/LICENSE)

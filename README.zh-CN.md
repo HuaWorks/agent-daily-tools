@@ -1,19 +1,35 @@
 # Agent Daily Tools
 
-**在一个 macOS 菜单栏面板里，切换 AI 编程工具、查看账号额度和今日 Token 用量。**
+**在 macOS 和 Windows 桌面上，切换 AI 编程工具、查看账号额度和今日 Token 用量。**
 
 如果你每天在多个 AI 编程工具间切换，可以把常用工具和使用情况放在同一个悬浮面板里。需要时一键切换，看一眼哪个账号快到额度上限，也能随时了解今天用了多少 Token。
 
-[English](README.md) · [从源码构建](#开始使用) · [反馈问题](https://github.com/HuaWorks/agent-daily-tools/issues)
+[English](README.md) · [macOS](#macos) · [Windows](#windows) · [反馈问题](https://github.com/HuaWorks/agent-daily-tools/issues)
+
+| 平台 | 安装包 | 工具状态 |
+| --- | --- | --- |
+| macOS 13 及以上，Apple Silicon 和 Intel | 通用 DMG | 支持的工具可显示「待回复」「执行中」 |
+| Windows 10/11 x64（预览版） | 便携 ZIP | 已打开的工具窗口会高亮 |
+
+两个版本都独立运行，无需安装 CC Switch。每台电脑的 Token 历史保存在自己的 SQLite 数据库里。
 
 ## 主要功能
 
 - **一键切换工具。** 打开或切换到 Claude Code、Codex、DeepSeek Harness 和 Cursor。快捷栏显示哪些应用正在运行，并在支持的工具上显示活动状态。
 - **查看额度和余额。** 集中查看 Codex 和 Claude 使用额度、Grok 用量、DeepSeek 余额以及小米 MiMo Token Plan 积分。服务卡片可以添加、移除和排序。
 - **查看本机今日 Token。** 按模型汇总 Token 用量，记录中有缓存读取数据时会一并显示。支持读取 Codex、Claude Code、DeepSeek Harness、Grok CLI、MiMo Code 和 OpenCode 的本机记录。
-- **把面板放在顺手的位置。** 拖动面板，按需置顶，也可以从菜单栏隐藏。
+- **查看用量趋势。** 打开统计窗口，按近 7 天、近 30 天或全部历史查看每日 Token，用服务筛选或点击某一天查看模型明细。用量保存在本机 SQLite 数据库，首次会补录近 30 天内仍可读取的记录。
+- **把面板放在顺手的位置。** 可拖动悬浮面板，也可以从 macOS 菜单栏或 Windows 系统托盘重新打开。
 
-## 开始使用
+## Windows
+
+在 Windows 10/11 x64 上，将 Windows x64 便携 ZIP 完整解压到一个文件夹，双击 `Agent Daily Tools.exe`。关闭面板后可从系统托盘重新打开，右键托盘图标可退出。Windows 版适配本机桌面程序和当前 Windows 用户的日志目录，WSL 内的会话需单独处理。
+
+点击工具按钮可切换或启动应用，右键可选择安装的 exe。通过服务卡片的「⋯」调整顺序或移除卡片，通过「＋」添加。MiMo 默认隐藏。Codex 和 Claude 读取 CLI 登录文件，Grok 调用本机 `grok.exe`，DeepSeek 和 MiMo 分别读取环境变量 `DEEPSEEK_API_KEY` 和 `MIMO_API_KEY`。Windows 版通过窗口高亮显示已打开的工具。
+
+点击「统计」可查看每日及各模型的 Token 和缓存读取量。数据库位于 `%LOCALAPPDATA%\Agent Daily Tools\usage.sqlite3`，首次补录近 30 天。维护者可运行 `python windows/package.py` 生成便携包，Windows 构建工作流会从解压后的 exe 测试面板和统计窗口。
+
+## macOS
 
 支持运行 **macOS 13 或更新版本**的 Apple Silicon 和 Intel Mac。
 
@@ -28,7 +44,7 @@ open "build/Agent Daily Tools.app"
 
 **想直接下载 DMG？** 首个签名正式版尚未发布。登录 GitHub 后，可以从成功的 Actions 构建下载测试 DMG，测试包可能被 macOS Gatekeeper 拦截。首个签名正式版发布后，可从 GitHub Releases 安装并通过应用内菜单接收更新。[测试构建](https://github.com/HuaWorks/agent-daily-tools/actions/workflows/build.yml) · [正式版本](https://github.com/HuaWorks/agent-daily-tools/releases)
 
-## 配置你使用的服务
+## 在 macOS 上配置服务
 
 | 服务 | 配置方式 |
 | --- | --- |
@@ -41,14 +57,14 @@ open "build/Agent Daily Tools.app"
 
 ## 数据与隐私
 
-今日 Token 用量基于受支持工具的本机会话文件和数据库在 Mac 上计算。查询额度或余额时，应用使用现有登录凭据或 API Key 请求对应服务。你在面板中输入的 API Key 保存在 macOS 钥匙串。今日用量反映的是这台 Mac 上可读到的记录。
+今日 Token 用量基于受支持工具的本机会话文件和数据库在当前电脑上计算。查询额度或余额时，应用使用现有登录凭据或 API Key 请求对应服务。macOS 版将面板中输入的 API Key 保存在钥匙串，Windows 版从环境变量读取密钥。
 
 ## 参与贡献
 
-欢迎反馈问题、提出功能建议或提交 PR。报错时请附上 macOS 版本、受影响的工具和预期行为。提供日志或截图前，请遮盖账号信息、API Key 和会话内容。[提交 Issue](https://github.com/HuaWorks/agent-daily-tools/issues/new)
+欢迎反馈问题、提出功能建议或提交 PR。报错时请附上操作系统及版本、受影响的工具和预期行为。提供日志或截图前，请遮盖账号信息、API Key 和会话内容。[提交 Issue](https://github.com/HuaWorks/agent-daily-tools/issues/new)
 
-应用和菜单栏代码在 `Sources/App/`，工具切换、额度和 Token 用量功能在 `Sources/Features/`。提交 PR 前运行 `./build.sh`，并在面板中验证改动。[维护者发布指南](docs/releasing.md)
+Windows 面板、用量采集和打包脚本在 `windows/`。使用 Python 3.14 运行 `python -m unittest discover -s windows` 可测试用量统计。macOS 应用和菜单栏代码在 `Sources/App/`，工具切换、额度和 Token 用量功能在 `Sources/Features/`。提交 PR 前运行 `./build.sh`，并在面板中验证改动。[维护者发布指南](docs/releasing.md)
 
 ## 许可证
 
-项目源码采用 MIT 许可证。随项目分发的 Zstandard 解压代码采用 BSD 3-Clause 许可证。[MIT 许可证](LICENSE) · [Zstandard 许可证](Vendor/zstd/LICENSE)
+两个平台的应用源码均采用 MIT 许可证。Windows ZIP 随包保留 Python 运行时、wxPython、NumPy 和 distlib 启动器的许可证。随项目分发的 Zstandard 解压代码采用 BSD 3-Clause 许可证。[MIT 许可证](LICENSE) · [Zstandard 许可证](Vendor/zstd/LICENSE)
