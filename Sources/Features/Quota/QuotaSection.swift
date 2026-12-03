@@ -21,7 +21,7 @@ struct QuotaSection: View {
         VStack(alignment: .leading, spacing: 9) {
             ForEach(board.layout, id: \.self) { service in
                 QuotaCard(board: board, service: service, state: board.cards[service] ?? CardState(),
-                          models: board.dailyUsage?.models(for: service) ?? [])
+                          models: board.usageReport?.todayUsage(for: service).models ?? [])
             }
         }
     }
@@ -66,7 +66,7 @@ struct QuotaSection: View {
                         CardActions(board: board, service: service)
                     }
                     Text(summary(service)).monospacedDigit().foregroundStyle(.secondary)
-                    let count = board.dailyUsage?.total(for: service)
+                    let count = board.usageReport?.todayUsage(for: service).total
                     let amount = count.map(DailyUsage.compactCount) ?? "—"
                     Text("今日 \(amount) Token")
                         .monospacedDigit()

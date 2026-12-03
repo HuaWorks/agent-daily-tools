@@ -25,13 +25,13 @@ Both editions run independently of CC Switch and store usage history locally in 
 
 On Windows 10/11 x64, extract the entire Windows x64 portable ZIP and double-click `Agent Daily Tools.exe`. Click a tool to open or focus its native Windows window, or right-click to select its executable. Closing the panel keeps it in the system tray. Use **统计** to explore local token history. The SQLite database lives in `%LOCALAPPDATA%\Agent Daily Tools\usage.sqlite3`.
 
-Codex and Claude use CLI sign-in files, Grok uses the installed CLI, and DeepSeek and MiMo read the `DEEPSEEK_API_KEY` and `MIMO_API_KEY` environment variables. MiMo is opt-in. The launcher highlights detected windows. This edition reads native Windows client data. Run `python windows/package.py` to build the portable zip. The Windows CI workflow smoke-tests the packaged executable.
+Codex and Claude use CLI sign-in files, Grok uses the installed CLI, and DeepSeek and MiMo read the `DEEPSEEK_API_KEY` and `MIMO_API_KEY` environment variables. MiMo is opt-in. The launcher highlights detected windows. This edition reads native Windows client data. With Go (version in `shared/usage/go.mod`) and Python 3.9+ installed, run `python windows/package.py` to build the portable zip. The Windows CI workflow smoke-tests the packaged executable.
 
 ## macOS
 
 Requires **macOS 13 or later** on Apple Silicon or Intel.
 
-**Build from source** with Xcode Command Line Tools installed. Run `xcode-select --install` first if you need them.
+**Build from source** with Xcode Command Line Tools, Python 3.9+, and the Go toolchain specified in `shared/usage/go.mod` installed. Run `xcode-select --install` first if you need them.
 
 ```sh
 git clone https://github.com/HuaWorks/agent-daily-tools.git
@@ -61,8 +61,8 @@ The app calculates daily token usage on your computer from supported clients' lo
 
 Bug reports, usability feedback, and pull requests are welcome. For a bug, include your operating system and version, the affected tool, and what you expected to happen. Redact account details, API keys, and session contents from logs or screenshots. [Open an issue](https://github.com/HuaWorks/agent-daily-tools/issues/new)
 
-The Windows panel, usage reader, and packaging script live in `windows/`. Run `python -m unittest discover -s windows` with Python 3.14 to test usage collection. macOS app and menu bar code live in `Sources/App/`. Launcher, quota, and token usage code live in `Sources/Features/`. Build with `./build.sh` and check the changed behavior in the panel before submitting a PR. [Maintainer release guide (中文)](docs/releasing.md)
+Both applications ship a native helper built from `shared/usage/`. Change client log parsing in `logs.go`, database imports and deduplication in `store.go`, and model attribution and period summaries in `report.go`. Run `go test ./...` from that directory. Users receive the helper inside the application package. The macOS interface is in `Sources/` and the Windows interface is in `windows/`. [Maintainer release guide (中文)](docs/releasing.md)
 
 ## License
 
-The macOS and Windows application source uses the MIT license. The Windows ZIP includes the licenses of the bundled Python runtime, wxPython, NumPy, and distlib launcher. The bundled Zstandard decompression code is distributed under BSD 3-Clause. [MIT license](LICENSE) · [Zstandard license](Vendor/zstd/LICENSE)
+The application source uses the MIT license. Both packages include third-party notices for the usage helper. The Windows ZIP also includes notices for its Python runtime, wxPython, NumPy, and distlib launcher. [MIT license](LICENSE)

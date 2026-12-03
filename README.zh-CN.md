@@ -27,13 +27,13 @@
 
 点击工具按钮可切换或启动应用，右键可选择安装的 exe。通过服务卡片的「⋯」调整顺序或移除卡片，通过「＋」添加。MiMo 默认隐藏。Codex 和 Claude 读取 CLI 登录文件，Grok 调用本机 `grok.exe`，DeepSeek 和 MiMo 分别读取环境变量 `DEEPSEEK_API_KEY` 和 `MIMO_API_KEY`。Windows 版通过窗口高亮显示已打开的工具。
 
-点击「统计」可查看每日及各模型的 Token 和缓存读取量。数据库位于 `%LOCALAPPDATA%\Agent Daily Tools\usage.sqlite3`，首次补录近 30 天。维护者可运行 `python windows/package.py` 生成便携包，Windows 构建工作流会从解压后的 exe 测试面板和统计窗口。
+点击「统计」可查看每日及各模型的 Token 和缓存读取量。数据库位于 `%LOCALAPPDATA%\Agent Daily Tools\usage.sqlite3`，首次补录近 30 天。维护者安装 Python 3.9+ 和 `shared/usage/go.mod` 指定的 Go 工具链后，可运行 `python windows/package.py` 生成便携包，Windows 构建工作流会从解压后的 exe 测试面板和统计窗口。
 
 ## macOS
 
 支持运行 **macOS 13 或更新版本**的 Apple Silicon 和 Intel Mac。
 
-**从源码构建**需要 Xcode Command Line Tools。尚未安装时，先运行 `xcode-select --install`。
+**从源码构建**需要 Xcode Command Line Tools、Python 3.9+ 和 `shared/usage/go.mod` 指定的 Go 工具链。尚未安装时，先运行 `xcode-select --install`。
 
 ```sh
 git clone https://github.com/HuaWorks/agent-daily-tools.git
@@ -63,8 +63,8 @@ open "build/Agent Daily Tools.app"
 
 欢迎反馈问题、提出功能建议或提交 PR。报错时请附上操作系统及版本、受影响的工具和预期行为。提供日志或截图前，请遮盖账号信息、API Key 和会话内容。[提交 Issue](https://github.com/HuaWorks/agent-daily-tools/issues/new)
 
-Windows 面板、用量采集和打包脚本在 `windows/`。使用 Python 3.14 运行 `python -m unittest discover -s windows` 可测试用量统计。macOS 应用和菜单栏代码在 `Sources/App/`，工具切换、额度和 Token 用量功能在 `Sources/Features/`。提交 PR 前运行 `./build.sh`，并在面板中验证改动。[维护者发布指南](docs/releasing.md)
+两个客户端都随包携带由 `shared/usage/` 编译的统计程序。修改客户端日志解析用 `logs.go`，修改数据库导入及去重用 `store.go`，修改模型归属及统计区间用 `report.go`。在该目录运行 `go test ./...` 可测试这些规则和旧库升级。macOS 界面在 `Sources/`，Windows 界面在 `windows/`。用户直接安装对应平台的包即可。[维护者发布指南](docs/releasing.md)
 
 ## 许可证
 
-两个平台的应用源码均采用 MIT 许可证。Windows ZIP 随包保留 Python 运行时、wxPython、NumPy 和 distlib 启动器的许可证。随项目分发的 Zstandard 解压代码采用 BSD 3-Clause 许可证。[MIT 许可证](LICENSE) · [Zstandard 许可证](Vendor/zstd/LICENSE)
+应用源码采用 MIT 许可证。两端安装包均包含统计核心的第三方许可证。Windows ZIP 另附 Python 运行时、wxPython、NumPy 和 distlib 启动器的许可证。[MIT 许可证](LICENSE)

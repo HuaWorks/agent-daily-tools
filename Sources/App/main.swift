@@ -139,7 +139,9 @@ enum DailyToolsApp {
 
 if CommandLine.arguments.contains("--usage-today") {
     do {
-        let usage = try DailyUsage.read()
+        let report = try UsageReport.read("today")
+        guard report.issues.isEmpty else { throw QueryError.message("部分日志未同步：" + report.issues.joined(separator: "、")) }
+        let usage = report.todayUsage(for: nil)
         print("今日 Token", usage.total, "其中缓存读取", usage.cacheRead)
         for row in usage.models { print(row.model, row.total) }
     } catch {

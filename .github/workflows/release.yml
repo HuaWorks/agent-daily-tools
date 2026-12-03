@@ -26,6 +26,10 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: shared/usage/go.mod
+          cache-dependency-path: shared/usage/go.sum
       - name: Validate stable release tag
         shell: bash
         run: |

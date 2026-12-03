@@ -16,6 +16,13 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: shared/usage/go.mod
+          cache-dependency-path: shared/usage/go.sum
+      - name: Test shared usage rules and database compatibility
+        working-directory: shared/usage
+        run: go test ./...
       - uses: actions/setup-python@v5
         with:
           python-version: '3.14'
@@ -27,6 +34,8 @@ jobs:
           $target = Join-Path $env:RUNNER_TEMP '便携版 Daily Tools'
           Expand-Archive 'build/Agent-Daily-Tools-Windows-x64.zip' $target
           $env:LOCALAPPDATA = Join-Path $env:RUNNER_TEMP 'Daily Tools Smoke Data'
+          python scripts/check-packaged-usage.py $target
+          if ($LASTEXITCODE -ne 0) { throw "Packaged usage tests failed" }
           $process = Start-Process (Join-Path $target 'Agent Daily Tools.exe') -ArgumentList '--smoke' -PassThru
           if (!$process.WaitForExit(30000)) { $process.Kill(); throw 'UI smoke test timed out' }
           if ($process.ExitCode -ne 0) { throw "UI smoke test failed ($($process.ExitCode))" }

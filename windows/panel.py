@@ -1,9 +1,7 @@
 import json
 import os
-import sqlite3
 import threading
-from collections import defaultdict
-from datetime import date, timedelta
+from datetime import date
 from pathlib import Path
 
 import wx
@@ -11,7 +9,7 @@ import wx.adv
 
 import launcher
 import quota
-from usage import SERVICES, compact, history, service, sync
+from usage import SERVICES, compact, read_report
 
 TITLE = "Agent Daily Tools"
 DATA = Path(os.environ["LOCALAPPDATA"]) / TITLE
@@ -28,7 +26,7 @@ def button(parent, label, action):
 class Statistics(wx.Frame):
     def __init__(self, parent):
         super().__init__(parent, title="用量统计", size=(760, 560))
-        self.rows = []
+        self.report = {}
         self.SetMinSize((560, 400))
         panel = wx.Panel(self)
         layout = wx.BoxSizer(wx.VERTICAL)
@@ -67,32 +65,27 @@ class Statistics(wx.Frame):
             view.SetItem(i, col, text)
 
     def render(self):
-        start = (date.today() - timedelta(days=(6, 29, 0)[self.period.GetSelection()])).isoformat()
-        kind = self.kind.GetStringSelection()
-        self.filtered = [r for r in self.rows if (self.period.GetSelection() == 2 or r[0] >= start)
-                         and (kind == "全部服务" or service(r[1]) == kind)]
-        daily = defaultdict(lambda: [0, 0])
-        for day, _, total, cache in self.filtered:
-            daily[day][0] += total
-            daily[day][1] += cache
-        maximum = max((v[0] for v in daily.values()), default=1)
+        period = ("week", "month", "all")[self.period.GetSelection()]
+        interval = self.report.get("periods", {}).get(period, {})
+        kind = self.kind.GetStringSelection() if self.kind.GetSelection() else "all"
+        self.summary = interval.get("summary", {}).get(kind, {})
+        self.daily = {day: groups[kind] for day, groups in self.report.get("days", {}).items()
+                      if day >= interval.get("start", "") and kind in groups}
+        maximum = max((v["total"] for v in self.daily.values()), default=1)
         self.days.DeleteAllItems()
-        for day, (total, cache) in sorted(daily.items(), reverse=True):
+        for day, bucket in sorted(self.daily.items(), reverse=True):
+            total, cache = bucket["total"], bucket["cacheRead"]
             self.insert(self.days, (day, "▰" * max(1, round(14 * total / maximum)), f"{total:,}", f"{cache:,}"))
-        self.total.SetLabel("合计 " + compact(sum(v[0] for v in daily.values())) + " Token")
+        self.total.SetLabel("合计 " + compact(self.summary.get("total", 0)) + " Token")
         self.details(None)
         self.Layout()
 
     def details(self, selected):
         self.heading.SetLabel((selected or "整个时段") + " · 模型用量")
-        grouped = defaultdict(lambda: [0, 0])
-        for day, model, total, cache in self.filtered:
-            if selected is None or day == selected:
-                grouped[model][0] += total
-                grouped[model][1] += cache
+        bucket = self.daily.get(selected, {}) if selected else self.summary
         self.models.DeleteAllItems()
-        for model, (total, cache) in sorted(grouped.items(), key=lambda item: -item[1][0]):
-            self.insert(self.models, (model, f"{total:,}", f"{cache:,}"))
+        for row in bucket.get("models", []):
+            self.insert(self.models, (row["model"], f"{row['total']:,}", f"{row['cacheRead']:,}"))
 
 
 class Tray(wx.adv.TaskBarIcon):
@@ -118,7 +111,7 @@ class Board(wx.Frame):
         self.paths = self.prefs.get("paths", {})
         self.small = self.prefs.get("collapsed", False)
         self.SetWindowStyleFlag(self.GetWindowStyleFlag() | wx.STAY_ON_TOP)
-        self.rows, self.quotas, self.jobs = [], {}, set()
+        self.report, self.quotas, self.jobs = {}, {}, set()
         self.stats = None
         self.closing = False
         self.apps = {}
@@ -170,9 +163,9 @@ class Board(wx.Frame):
         self.SetPosition(point)
         if not offline:
             try:
-                self.rows = history(DB)
+                self.report = read_report("history", DB)
                 self.render()
-            except (OSError, sqlite3.Error):
+            except (OSError, ValueError):
                 self.status.SetLabel("暂时无法读取用量历史")
             self.job("applications", launcher.start_apps, self.discovered)
             self.refresh()
@@ -202,21 +195,22 @@ class Board(wx.Frame):
         self.panel.Freeze()
         try:
             self.cards.Clear(delete_windows=True)
-            today = date.today().isoformat()
+            today = self.report.get("today")
             for name in self.order:
-                rows = [r for r in self.rows if r[0] == today and service(r[1]) == name]
+                bucket = self.report.get("days", {}).get(today, {}).get(name, {})
+                rows = bucket.get("models", [])
                 line = wx.BoxSizer(wx.HORIZONTAL)
                 title = wx.StaticText(self.card_area, label=name)
                 title.SetFont(title.GetFont().Bold())
                 line.Add(title, 1, wx.ALIGN_CENTER_VERTICAL)
-                line.Add(wx.StaticText(self.card_area, label="今日 " + compact(sum(r[2] for r in rows)) + " Token"), 0, wx.ALIGN_CENTER_VERTICAL | wx.RIGHT, 6)
+                line.Add(wx.StaticText(self.card_area, label="今日 " + compact(bucket.get("total", 0)) + " Token"), 0, wx.ALIGN_CENTER_VERTICAL | wx.RIGHT, 6)
                 more = button(self.card_area, "⋯", lambda n=name: self.manage(n))
                 line.Add(more)
                 self.cards.Add(line, 0, wx.EXPAND | wx.TOP, 4)
                 if not self.small:
                     text = self.quotas.get(name, "正在查询…")
                     if rows:
-                        text += "\n" + "  ·  ".join(f"{m}  {compact(n)}" for _, m, n, _ in rows)
+                        text += "\n" + "  ·  ".join(f"{r['model']}  {compact(r['total'])}" for r in rows)
                     detail = wx.StaticText(self.card_area, label=text)
                     detail.Wrap(self.FromDIP(360))
                     self.cards.Add(detail, 0, wx.EXPAND | wx.TOP | wx.BOTTOM, 4)
@@ -327,19 +321,17 @@ class Board(wx.Frame):
             self.job(name, lambda: quota.query(name), done)
 
     def refresh(self):
-        def read():
-            errors = sync(DB)
-            return history(DB), errors
         def done(value):
-            self.rows, errors = value
+            self.report = value
+            errors = value["issues"]
             self.status.SetLabel("部分日志未同步" if errors else "")
             self.status.SetToolTip("、".join(errors))
             self.render()
             if self.stats:
-                self.stats.rows = self.rows
+                self.stats.report = self.report
                 self.stats.render()
         self.status.SetLabel("同步用量中…")
-        self.job("usage", read, done)
+        self.job("usage", lambda: read_report("sync", DB), done)
         for name in self.order:
             self.query(name)
 
@@ -350,7 +342,7 @@ class Board(wx.Frame):
                 self.stats = None
                 event.Skip()
             self.stats.Bind(wx.EVT_CLOSE, closed)
-        self.stats.rows = self.rows
+        self.stats.report = self.report
         self.stats.render()
         self.stats.Show()
         self.stats.Raise()
@@ -389,7 +381,15 @@ def main(smoke=False):
     frame.Show()
     if smoke:
         frame.tool_state()
-        frame.rows = [(date.today().isoformat(), "deepseek-flash", 180, 60)]
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            file = home / ".claude/projects/demo/session.jsonl"
+            file.parent.mkdir(parents=True)
+            stamp = date.today().isoformat() + "T00:00:00"
+            file.write_text(json.dumps({"type":"assistant", "timestamp":stamp, "message":{"id":"fixture",
+                            "model":"deepseek-flash", "usage":{"input_tokens":120,"cache_read_input_tokens":60}}}))
+            frame.report = read_report("sync", home / "history.db", home=home, isolate=True)
         frame.toggle()
         frame.statistics()
         frame.stats.kind.SetStringSelection("DeepSeek")
