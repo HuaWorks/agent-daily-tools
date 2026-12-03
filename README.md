@@ -9,7 +9,7 @@ If you use more than one coding agent, keep your tools and usage in a single flo
 | Platform | Package | Launcher status |
 | --- | --- | --- |
 | macOS 13+, Apple Silicon and Intel | Universal DMG | Shows running apps and session activity where supported |
-| Windows 10/11 x64 (preview) | Portable ZIP | Highlights tools with open windows |
+| Windows 10/11 x64 (preview) | Setup EXE or portable ZIP | Highlights tools with open windows |
 
 Both editions run independently of CC Switch and store usage history locally in SQLite. The interface is in Simplified Chinese.
 
@@ -22,6 +22,8 @@ Both editions run independently of CC Switch and store usage history locally in 
 - **Keep the panel where you need it.** Drag the floating panel into place. Reopen it from the macOS menu bar or the Windows system tray.
 
 ## Windows
+
+For in-app updates, install the Windows x64 **Setup.exe** from a stable Release. It installs for the current user. The tray menu offers **检查更新…** and an **自动检查更新** toggle. When you accept an update, WinSparkle verifies the installer signature and Inno Setup upgrades and restarts the panel. To move from the portable edition, exit it from its tray before installing. The installer and portable edition use the same settings and SQLite history.
 
 On Windows 10/11 x64, extract the entire Windows x64 portable ZIP and double-click `Agent Daily Tools.exe`. Click a tool to open or focus its native Windows window, or right-click to select its executable. Closing the panel keeps it in the system tray. Use **统计** to explore local token history. The SQLite database lives in `%LOCALAPPDATA%\Agent Daily Tools\usage.sqlite3`.
 
