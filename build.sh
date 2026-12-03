@@ -5,15 +5,16 @@ cd "${0:A:h}"
 app="build/Agent Daily Tools.app"
 bundle="$app/Contents"
 architectures=("$(uname -m)")
-if [[ ${DAILYTOOLS_UNIVERSAL:-0} == 1 ]]; then
+if [[ ${MACOS_UNIVERSAL:-0} == 1 ]]; then
     architectures=(arm64 x86_64)
 fi
 
-sparkle="${DAILYTOOLS_SPARKLE_DIR:-}"
-identity="${DAILYTOOLS_SIGNING_IDENTITY:--}"
+sparkle="${MACOS_SPARKLE_DIR:-}"
+identity="${MACOS_SIGNING_IDENTITY:--}"
 swift_flags=()
 if [[ -n "$sparkle" ]]; then
-    : "${DAILYTOOLS_SPARKLE_PUBLIC_KEY:?Missing Sparkle public key}"
+    : "${MACOS_SPARKLE_PUBLIC_KEY:?Missing Sparkle public key}"
+    : "${MACOS_FEED_URL:?Missing Sparkle feed URL}"
     frameworks="$sparkle/Sparkle.xcframework/macos-arm64_x86_64"
     test -d "$frameworks/Sparkle.framework"
     swift_flags=(-F "$frameworks" -Xlinker -rpath -Xlinker @executable_path/../Frameworks)
@@ -37,9 +38,9 @@ cp Vendor/zstd/LICENSE "$bundle/Resources/zstd-LICENSE.txt"
 cp LICENSE "$bundle/Resources/LICENSE.txt"
 plist="$bundle/Info.plist"
 cp Info.plist "$plist"
-if [[ -n ${DAILYTOOLS_VERSION:-} ]]; then
-    plutil -replace CFBundleVersion -string "$DAILYTOOLS_VERSION" "$plist"
-    plutil -replace CFBundleShortVersionString -string "$DAILYTOOLS_VERSION" "$plist"
+if [[ -n ${MACOS_VERSION:-} ]]; then
+    plutil -replace CFBundleVersion -string "$MACOS_VERSION" "$plist"
+    plutil -replace CFBundleShortVersionString -string "$MACOS_VERSION" "$plist"
 fi
 
 sign_flags=()
@@ -56,8 +57,8 @@ if [[ -n "$sparkle" ]]; then
     framework="$bundle/Frameworks/Sparkle.framework"
     ditto "$frameworks/Sparkle.framework" "$framework"
     cp "$sparkle/LICENSE" "$bundle/Resources/Sparkle-LICENSE.txt"
-    plutil -insert SUFeedURL -string 'https://github.com/HuaWorks/agent-daily-tools/releases/latest/download/appcast.xml' "$plist"
-    plutil -insert SUPublicEDKey -string "$DAILYTOOLS_SPARKLE_PUBLIC_KEY" "$plist"
+    plutil -insert SUFeedURL -string "$MACOS_FEED_URL" "$plist"
+    plutil -insert SUPublicEDKey -string "$MACOS_SPARKLE_PUBLIC_KEY" "$plist"
     plutil -insert SURequireSignedFeed -bool true "$plist"
     plutil -insert SUEnableAutomaticChecks -bool false "$plist"
     version="$framework/Versions/Current"

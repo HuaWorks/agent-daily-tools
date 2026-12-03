@@ -3,55 +3,16 @@ on:
   push:
     tags: ['v*']
 
-permissions:
-  contents: read
-
 concurrency:
   group: macos-release-${{ github.ref }}
   cancel-in-progress: false
 
+permissions:
+  contents: write
+
 jobs:
   release:
-    runs-on: macos-15
-    timeout-minutes: 60
-    environment: macos-release
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - name: Validate stable release tag
-        shell: bash
-        run: |
-          [[ "$GITHUB_REF_NAME" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
-          git merge-base --is-ancestor "$GITHUB_SHA" origin/main
-          echo "DAILYTOOLS_VERSION=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
-          echo "DAILYTOOLS_SPARKLE_DIR=$RUNNER_TEMP/sparkle" >> "$GITHUB_ENV"
-      - name: Fetch pinned Sparkle release
-        run: ./scripts/fetch-sparkle.sh "$DAILYTOOLS_SPARKLE_DIR"
-      - name: Sign and notarize universal DMG
-        env:
-          DAILYTOOLS_UNIVERSAL: '1'
-          DAILYTOOLS_SPARKLE_PUBLIC_KEY: ${{ vars.SPARKLE_PUBLIC_KEY }}
-          MACOS_CERTIFICATE_BASE64: ${{ secrets.MACOS_CERTIFICATE_BASE64 }}
-          MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
-          APPLE_ID: ${{ secrets.APPLE_ID }}
-          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
-        shell: bash
-        run: ./scripts/notarize-release.sh
-      - name: Generate and verify signed update feed
-        env:
-          SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
-        shell: bash
-        run: ./scripts/sign-appcast.sh
-      - name: Create GitHub release draft
-        env:
-          GH_TOKEN: ${{ github.token }}
-        shell: bash
-        run: |
-          gh release create "$GITHUB_REF_NAME" build/release/*.dmg build/release/*.sha256 \
-            build/release/appcast.xml --repo "$GITHUB_REPOSITORY" --verify-tag \
-            --draft --title "$GITHUB_REF_NAME" --generate-notes
+    uses: HuaWorks/macos-release-workflows/.github/workflows/release.yml@1da998cc2f61fcb77629de571144fcdd745fa02e
+    with:
+      app-path: build/Agent Daily Tools.app
+      asset-prefix: Agent-Daily-Tools
