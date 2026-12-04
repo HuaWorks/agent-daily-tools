@@ -16,6 +16,8 @@ DEFAULT_QUOTA_SERVICES = (*SERVICES[:-1], "Antigravity")
 QUOTA_SERVICES = (*DEFAULT_QUOTA_SERVICES, "智谱 GLM Coding Plan", "MiMo")
 
 TITLE = "Agent Daily Tools"
+# Stable WM_COMMAND ID shared by the running frame and a second launch.
+RESTORE_PANEL_COMMAND = 16001
 DATA = Path(os.environ["LOCALAPPDATA"]) / TITLE
 DB = DATA / "usage.sqlite3"
 PREFS = DATA / "panel.json"
@@ -122,6 +124,25 @@ class Tray(wx.adv.TaskBarIcon):
         return menu
 
 
+def visible_panel_position(frame, areas, primary):
+    """Keep usable placements, including windows spanning adjacent displays."""
+    uncovered = wx.Region(frame)
+    target = primary
+    largest = 0
+    for area in areas:
+        uncovered.Subtract(area)
+        if uncovered.IsEmpty():
+            return frame.GetPosition()
+        overlap = wx.Rect(frame).Intersect(area)
+        size = overlap.width * overlap.height
+        if size > largest:
+            largest, target = size, area
+
+    x = max(target.x, min(frame.x, target.x + target.width - frame.width))
+    y = max(target.y, min(frame.y, target.y + target.height - frame.height))
+    return wx.Point(x, y)
+
+
 class Board(wx.Frame):
     def __init__(self, offline=False):
         super().__init__(None, title=TITLE, style=wx.DEFAULT_FRAME_STYLE & ~wx.MAXIMIZE_BOX)
@@ -129,7 +150,8 @@ class Board(wx.Frame):
         self.order = list(dict.fromkeys(s for s in self.prefs.get("services", DEFAULT_QUOTA_SERVICES) if s in QUOTA_SERVICES))
         self.paths = self.prefs.get("paths", {})
         self.small = self.prefs.get("collapsed", False)
-        self.SetWindowStyleFlag(self.GetWindowStyleFlag() | wx.STAY_ON_TOP)
+        self.expanded_style = self.GetWindowStyleFlag() | wx.STAY_ON_TOP
+        self.drag_offset = None
         self.report, self.quotas, self.jobs = {}, {}, set()
         self.stats = None
         self.closing = False
@@ -139,11 +161,20 @@ class Board(wx.Frame):
         self.SetIcon(wx.ArtProvider.GetIcon(wx.ART_REPORT_VIEW, wx.ART_FRAME_ICON, (32, 32)))
         panel = self.panel = wx.Panel(self)
         layout = wx.BoxSizer(wx.VERTICAL)
-        tools = wx.GridSizer(cols=3, vgap=4, hgap=4)
+        toolbar = wx.BoxSizer(wx.HORIZONTAL)
+        self.grip = wx.StaticText(panel, label="≡")
+        self.grip.SetToolTip("拖动以移动面板")
+        self.grip.SetCursor(wx.Cursor(wx.CURSOR_SIZING))
+        self.grip.Bind(wx.EVT_LEFT_DOWN, self.begin_drag)
+        self.grip.Bind(wx.EVT_MOTION, self.drag)
+        self.grip.Bind(wx.EVT_LEFT_UP, self.end_drag)
+        self.grip.Bind(wx.EVT_MOUSE_CAPTURE_LOST, self.end_drag)
+        toolbar.Add(self.grip, 0, wx.ALIGN_CENTER_VERTICAL | wx.RIGHT, self.FromDIP(4))
+        self.tool_grid = wx.GridSizer(cols=3, vgap=4, hgap=4)
         for name in launcher.TOOLS:
             control = button(panel, {"Claude Code":"Cl", "Codex":"Cx", "DeepSeek Harness":"DS", "Cursor":"Cu", "Antigravity":"Ag", "ZCode":"Zc"}[name],
                              lambda n=name: self.activate(n))
-            control.SetMinSize((48, 33))
+            control.SetMinSize(self.FromDIP((38, 33)))
             icon = TOOL_ICONS / (TOOL_ICON_NAMES[name] + ".png")
             if icon.is_file():
                 image = wx.Image(str(icon), wx.BITMAP_TYPE_PNG)
@@ -154,8 +185,13 @@ class Board(wx.Frame):
             control.SetToolTip(name + " · 点击切换，右键选择程序")
             control.Bind(wx.EVT_CONTEXT_MENU, lambda _, n=name: self.choose(n))
             self.tools[name] = control
-            tools.Add(control, 0, wx.EXPAND)
-        layout.Add(tools, 0, wx.EXPAND | wx.ALL, 10)
+            self.tool_grid.Add(control, 0, wx.EXPAND)
+        toolbar.Add(self.tool_grid, 1, wx.EXPAND)
+        self.expand = button(panel, "⌄", self.toggle)
+        self.expand.SetToolTip("展开面板")
+        self.expand.SetName("展开面板")
+        toolbar.Add(self.expand, 0, wx.ALIGN_CENTER_VERTICAL | wx.LEFT, self.FromDIP(4))
+        layout.Add(toolbar, 0, wx.EXPAND | wx.ALL, self.FromDIP(5))
         self.card_area = wx.ScrolledWindow(panel, style=wx.VSCROLL)
         self.card_area.SetScrollRate(0, self.FromDIP(12))
         self.cards = wx.BoxSizer(wx.VERTICAL)
@@ -166,27 +202,27 @@ class Board(wx.Frame):
         actions.Add(self.status, 1, wx.ALIGN_CENTER_VERTICAL)
         for label, fn in (("统计", self.statistics), ("＋", self.add), ("刷新", self.refresh)):
             actions.Add(button(panel, label, fn), 0, wx.RIGHT, 4)
-        self.collapse = button(panel, "", self.toggle)
-        actions.Add(self.collapse)
-        layout.Add(actions, 0, wx.EXPAND | wx.ALL, 10)
+        actions.Add(button(panel, "折叠", self.toggle))
+        self.action_row = layout.Add(actions, 0, wx.EXPAND | wx.ALL, 10)
         panel.SetSizer(layout)
         self.updater = None
         self.update_error = ""
         self.tray = Tray(self)
         self.Bind(wx.EVT_CLOSE, self.on_close)
+        self.Bind(wx.EVT_MENU, lambda _: self.restore(), id=RESTORE_PANEL_COMMAND)
+        self.Bind(wx.EVT_DISPLAY_CHANGED, self.on_display_change)
+        self.Bind(wx.EVT_ICONIZE, self.on_iconize)
         self.refresh_timer = wx.Timer(self)
         self.Bind(wx.EVT_TIMER, lambda _: self.refresh(), self.refresh_timer)
         self.refresh_timer.Start(300_000)
         self.tools_timer = wx.Timer(self)
         self.Bind(wx.EVT_TIMER, lambda _: self.tool_state(), self.tools_timer)
         self.tools_timer.Start(3500)
-        self.render()
+        self.set_layout_mode()
         area = wx.Display(0).GetClientArea()
         x, y = self.prefs.get("position", [area.GetRight() - self.GetSize().width - 16, area.y + 20])
-        point = wx.Point(int(x), int(y))
-        if wx.Display.GetFromPoint(point) == wx.NOT_FOUND:
-            point = area.GetTopLeft()
-        self.SetPosition(point)
+        self.SetPosition((int(x), int(y)))
+        self.ensure_visible_position()
         if not offline:
             try:
                 self.report = read_report("history", DB)
@@ -200,9 +236,45 @@ class Board(wx.Frame):
         self.apps = result
         self.tool_state()
 
+    def ensure_visible_position(self):
+        if self.closing or self.IsIconized():
+            return
+        areas = []
+        primary = None
+        for index in range(wx.Display.GetCount()):
+            display = wx.Display(index)
+            area = display.GetClientArea()
+            if area.width > 0 and area.height > 0:
+                areas.append(area)
+                if display.IsPrimary():
+                    primary = area
+        if not areas:
+            return
+        frame = self.GetRect()
+        position = visible_panel_position(frame, areas, primary if primary is not None else areas[0])
+        if position != frame.GetPosition():
+            self.SetPosition(position)
+
+    def on_display_change(self, event):
+        event.Skip()
+        # Wait until wx has refreshed its monitor list and Windows has applied the new geometry.
+        wx.CallAfter(self.refit_on_screen)
+
+    def refit_on_screen(self):
+        if not self.closing and not self.IsIconized() and wx.Display.GetCount():
+            self.render()
+            self.ensure_visible_position()
+
+    def on_iconize(self, event):
+        event.Skip()
+        if not event.IsIconized():
+            wx.CallAfter(self.refit_on_screen)
+
     def restore(self):
+        if self.IsIconized():
+            self.Iconize(False)
+        self.ensure_visible_position()
         self.Show()
-        self.Iconize(False)
         self.Raise()
 
     def save(self):
@@ -212,15 +284,44 @@ class Board(wx.Frame):
         tmp.write_text(json.dumps(self.prefs, ensure_ascii=False), encoding="utf-8")
         tmp.replace(PREFS)
 
+    def begin_drag(self, event):
+        self.drag_offset = wx.GetMousePosition() - self.GetPosition()
+        self.grip.CaptureMouse()
+
+    def drag(self, event):
+        if self.drag_offset is not None and event.Dragging():
+            self.Move(wx.GetMousePosition() - self.drag_offset)
+
+    def end_drag(self, event):
+        self.drag_offset = None
+        if self.grip.HasCapture():
+            self.grip.ReleaseMouse()
+
     def toggle(self):
         self.small = not self.small
+        self.set_layout_mode()
         self.save()
+
+    def set_layout_mode(self):
+        self.SetWindowStyleFlag(wx.BORDER_SIMPLE | wx.STAY_ON_TOP if self.small else self.expanded_style)
+        self.tool_grid.SetCols(len(self.tools) if self.small else 3)
+        self.expand.Show(self.small)
+        self.grip.Show(self.small)
+        self.card_area.Show(not self.small)
+        self.action_row.GetSizer().ShowItems(not self.small)
+        self.action_row.Show(not self.small)
         self.render()
 
     def render(self):
         self.panel.Freeze()
         try:
             self.cards.Clear(delete_windows=True)
+            if self.small:
+                size = self.panel.GetSizer().GetMinSize()
+                self.SetClientSize(size)
+                self.Layout()
+                self.panel.Layout()
+                return
             today = self.report.get("today")
             for name in self.order:
                 bucket = self.report.get("days", {}).get(today, {}).get(name, {})
@@ -233,17 +334,17 @@ class Board(wx.Frame):
                 more = button(self.card_area, "⋯", lambda n=name: self.manage(n))
                 line.Add(more)
                 self.cards.Add(line, 0, wx.EXPAND | wx.TOP, 4)
-                if not self.small:
-                    text = self.quotas.get(name, "正在查询…")
-                    if rows:
-                        text += "\n" + "  ·  ".join(f"{r['model']}  {compact(r['total'])}" for r in rows)
-                    detail = wx.StaticText(self.card_area, label=text)
-                    detail.Wrap(self.FromDIP(360))
-                    self.cards.Add(detail, 0, wx.EXPAND | wx.TOP | wx.BOTTOM, 4)
+                text = self.quotas.get(name, "正在查询…")
+                if rows:
+                    text += "\n" + "  ·  ".join(f"{r['model']}  {compact(r['total'])}" for r in rows)
+                detail = wx.StaticText(self.card_area, label=text)
+                detail.Wrap(self.FromDIP(360))
+                self.cards.Add(detail, 0, wx.EXPAND | wx.TOP | wx.BOTTOM, 4)
                 self.cards.Add(wx.StaticLine(self.card_area), 0, wx.EXPAND | wx.TOP, 3)
-            self.collapse.SetLabel("展开" if self.small else "折叠")
             self.card_area.FitInside()
-            height = min(self.cards.GetMinSize().height, max(90, wx.Display(0).GetClientArea().height - self.FromDIP(180)))
+            display = wx.Display.GetFromWindow(self)
+            area = wx.Display(display if display != wx.NOT_FOUND else 0).GetClientArea()
+            height = min(self.cards.GetMinSize().height, max(90, area.height - self.FromDIP(180)))
             self.card_area.SetMinSize((-1, height))
             self.panel.Layout()
             self.SetClientSize((self.FromDIP(398), self.panel.GetSizer().GetMinSize().height))
@@ -413,11 +514,7 @@ def main(smoke=False):
     app = wx.App(False)
     checker = wx.SingleInstanceChecker("AgentDailyTools-" + wx.GetUserId())
     if checker.IsAnotherRunning() and not smoke:
-        find = launcher.api(launcher.u, "FindWindowW", launcher.w.HWND, launcher.w.LPCWSTR, launcher.w.LPCWSTR)
-        handle = find(None, TITLE)
-        if handle:
-            launcher.show(handle, 9)
-            launcher.focus(handle)
+        launcher.restore_panel(TITLE, RESTORE_PANEL_COMMAND)
         return
     frame = Board(offline=smoke)
     frame.Show()
@@ -439,7 +536,18 @@ def main(smoke=False):
             file.write_text(json.dumps({"type":"assistant", "timestamp":stamp, "message":{"id":"fixture",
                             "model":"deepseek-flash", "usage":{"input_tokens":120,"cache_read_input_tokens":60}}}))
             frame.report = read_report("sync", home / "history.db", home=home, isolate=True)
-        frame.toggle()
+        for small in (True, False, True):
+            if frame.small != small:
+                frame.toggle()
+            frame.render()
+            positions = {control.GetPosition().y for control in frame.tools.values()}
+            assert len(positions) == (1 if small else 2)
+            assert frame.expand.IsShown() == small and frame.grip.IsShown() == small
+            assert frame.card_area.IsShown() != small and frame.status.IsShown() != small
+            assert all(control.IsShown() for control in frame.tools.values())
+            if small:
+                assert not frame.cards.GetItemCount()
+                assert frame.GetClientSize().height < frame.FromDIP(70)
         frame.statistics()
         frame.stats.kind.SetStringSelection("DeepSeek")
         frame.stats.render()

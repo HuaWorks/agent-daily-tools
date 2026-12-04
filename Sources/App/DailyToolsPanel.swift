@@ -6,48 +6,84 @@ struct DailyToolsPanel: View {
     let closePanel: () -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 9) {
-            HStack(spacing: 5) {
-                HStack(spacing: 8) {
-                    Image(systemName: "line.3.horizontal").font(.caption).foregroundStyle(.secondary)
-                    Text(DailyToolsApp.name).font(.system(size: 16, weight: .semibold))
-                    Spacer(minLength: 0)
+        Group {
+            if board.collapsed {
+                HStack(spacing: 4) {
+                    Image(systemName: "line.3.horizontal")
+                        .font(.caption2).foregroundStyle(.secondary)
+                        .frame(width: 16, height: 38)
+                        .overlay(DragArea())
+                    ToolShortcuts(compact: true)
+                        .frame(height: ToolShortcuts.height(compact: true))
+                    toggleButton
                 }
-                .frame(height: 24)
-                .overlay(DragArea())
-                if !board.layout.isEmpty && board.layout.count < Service.allCases.count {
-                    AddServiceMenu(board: board)
+            } else {
+                VStack(alignment: .leading, spacing: 9) {
+                    header
+                    ToolShortcuts(compact: false)
+                        .frame(height: ToolShortcuts.height(compact: false))
+                    QuotaSection(board: board)
                 }
-                Button(action: showStatistics) {
-                    Image(systemName: "chart.bar").frame(width: 24, height: 24).contentShape(Rectangle())
-                }.buttonStyle(.plain).help("用量统计").accessibilityLabel("用量统计")
-                Button(action: board.refresh) {
-                    Image(systemName: "arrow.clockwise").frame(width: 24, height: 24).contentShape(Rectangle())
-                }.buttonStyle(.plain).help("立即查询").accessibilityLabel("立即查询额度")
-                .disabled(board.layout.allSatisfy { board.cards[$0]?.busy == true })
-                Button { board.collapsed.toggle() } label: {
-                    Image(systemName: board.collapsed ? "chevron.down" : "chevron.up")
-                        .frame(width: 24, height: 24).contentShape(Rectangle())
-                }.buttonStyle(.plain)
-                .help(board.collapsed ? "展开面板" : "折叠面板")
-                .accessibilityLabel(board.collapsed ? "展开面板" : "折叠面板")
-                Button(action: closePanel) {
-                    Image(systemName: "xmark")
-                        .frame(width: 24, height: 24)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .help("关闭面板，可从菜单栏重新打开")
-                .accessibilityLabel("关闭面板")
             }
-            ToolShortcuts().frame(height: ToolShortcuts.height)
-            QuotaSection(board: board)
         }
-        .padding(14).frame(width: 310).fixedSize(horizontal: false, vertical: true)
+        .padding(board.collapsed ? 5 : 14).frame(width: 310).fixedSize(horizontal: false, vertical: true)
         .background(Color(red: 0.095, green: 0.11, blue: 0.125))
         .clipShape(RoundedRectangle(cornerRadius: 16))
         .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(.white.opacity(0.13)).allowsHitTesting(false))
         .environment(\.colorScheme, .dark)
+    }
+
+    private var header: some View {
+        HStack(spacing: 5) {
+            HStack(spacing: 8) {
+                Image(systemName: "line.3.horizontal").font(.caption).foregroundStyle(.secondary)
+                Text(DailyToolsApp.name).font(.system(size: 16, weight: .semibold))
+                Spacer(minLength: 0)
+            }
+            .frame(height: 24)
+            .overlay(DragArea())
+            if !board.layout.isEmpty && board.layout.count < Service.allCases.count {
+                AddServiceMenu(board: board)
+            }
+            Button(action: showStatistics) {
+                Image(systemName: "chart.bar").frame(width: 24, height: 24).contentShape(Rectangle())
+            }.buttonStyle(.plain).help("用量统计").accessibilityLabel("用量统计")
+            Button(action: board.refresh) {
+                Image(systemName: "arrow.clockwise").frame(width: 24, height: 24).contentShape(Rectangle())
+            }.buttonStyle(.plain).help("立即查询").accessibilityLabel("立即查询额度")
+            .disabled(board.layout.allSatisfy { board.cards[$0]?.busy == true })
+            toggleButton
+            Button(action: closePanel) {
+                Image(systemName: "xmark")
+                    .frame(width: 24, height: 24)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help("关闭面板，可从菜单栏重新打开")
+            .accessibilityLabel("关闭面板")
+        }
+    }
+
+    private var toggleButton: some View {
+        Button { board.collapsed.toggle() } label: {
+            Image(systemName: board.collapsed ? "chevron.down" : "chevron.up")
+                .frame(width: 24, height: 24).contentShape(Rectangle())
+        }.buttonStyle(.plain)
+        .help(board.collapsed ? "展开面板" : "折叠面板")
+        .accessibilityLabel(board.collapsed ? "展开面板" : "折叠面板")
+    }
+}
+
+struct PanelSettings: View {
+    @ObservedObject var board: Board
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Toggle("浮在其他窗口上方", isOn: $board.floating)
+            Toggle("折叠面板为单行快捷栏", isOn: $board.collapsed)
+        }
+        .padding(20)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
     }
 }
 

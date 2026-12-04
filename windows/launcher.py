@@ -29,6 +29,23 @@ focus = api(u, "SetForegroundWindow", w.BOOL, w.HWND)
 flash = api(u, "FlashWindow", w.BOOL, w.HWND, w.BOOL)
 
 
+def restore_panel(title, command):
+    find = api(u, "FindWindowW", w.HWND, w.LPCWSTR, w.LPCWSTR)
+    hwnd = find(None, title)
+    if not hwnd:
+        return
+    pid = w.DWORD()
+    get_pid(hwnd, ctypes.byref(pid))
+    api(u, "AllowSetForegroundWindow", w.BOOL, w.DWORD)(pid.value)
+    # Keep native restore for older running builds. A new frame also handles
+    # WM_COMMAND on its UI thread to recover the panel's position.
+    show(hwnd, 9)  # SW_RESTORE
+    focus(hwnd)
+    post = api(u, "PostMessageW", w.BOOL, w.HWND, w.UINT, w.WPARAM, w.LPARAM)
+    # Use an accelerator notification so an open popup menu won't consume it.
+    post(hwnd, 0x0111, (1 << 16) | command, 0)
+
+
 def windows(paths):
     found = {}
     custom = {os.path.normcase(p): name for name, p in paths.items() if name in TOOLS and p}

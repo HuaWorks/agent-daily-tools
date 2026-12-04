@@ -16,6 +16,7 @@ struct CardState {
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
+        floating = defaults.object(forKey: "floating") as? Bool ?? true
         let services: [Service]
         let saved = defaults.stringArray(forKey: "boardVisibleServices")
         if let saved {
@@ -100,6 +101,10 @@ struct CardState {
     }
 
     @Published var cards: [Service: CardState] = [:]
+
+    @Published var floating: Bool {
+        didSet { defaults.set(floating, forKey: "floating") }
+    }
 
     @Published var collapsed = UserDefaults.standard.bool(forKey: "panelCollapsed") {
         didSet { UserDefaults.standard.set(collapsed, forKey: "panelCollapsed") }

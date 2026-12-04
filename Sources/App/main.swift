@@ -9,9 +9,15 @@ enum DailyToolsApp {
     static let name = "Agent Daily Tools"
 }
 
-@MainActor final class AppDelegate: NSObject, NSApplicationDelegate {
+private final class LauncherPanel: NSPanel {
+    override var canBecomeKey: Bool { true }
+}
+
+@MainActor final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     let board = Board()
     private var statisticsWindow: NSWindow?
+    private var settingsWindow: NSWindow?
+    private var floatingSubscription: AnyCancellable?
     var panel: NSPanel!
     var host: NSHostingView<DailyToolsPanel>!
     var item: NSStatusItem!
@@ -32,7 +38,8 @@ enum DailyToolsApp {
     }
 #endif
     func applicationDidFinishLaunching(_ notification: Notification) {
-        panel = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        installMainMenu()
+        panel = LauncherPanel(contentRect: .zero, styleMask: .borderless, backing: .buffered, defer: false)
         panel.title = DailyToolsApp.name
         panel.isOpaque = false
         panel.backgroundColor = .clear
@@ -40,7 +47,8 @@ enum DailyToolsApp {
         panel.hidesOnDeactivate = false
         panel.isMovableByWindowBackground = true
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-        panel.level = UserDefaults.standard.object(forKey: "floating") as? Bool == false ? .normal : .floating
+        panel.becomesKeyOnlyIfNeeded = false
+        panel.level = board.floating ? .floating : .normal
         host = NSHostingView(rootView: DailyToolsPanel(
             board: board,
             showStatistics: { [weak self] in self?.showStatistics() },
@@ -50,14 +58,16 @@ enum DailyToolsApp {
         resize()
         panel.setFrameAutosaveName("QuotaBoard")
         let restored = panel.setFrameUsingName("QuotaBoard")
-        showOnPreferredScreen(useDefaultPosition: !restored)
         item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         item.button?.image = NSImage(systemSymbolName: "gauge.with.dots.needle.67percent", accessibilityDescription: DailyToolsApp.name)
         item.button?.toolTip = DailyToolsApp.name
         let menu = NSMenu()
         showing = menu.addItem(withTitle: "隐藏面板", action: #selector(toggle), keyEquivalent: "")
         pin = menu.addItem(withTitle: "浮在其他窗口上方", action: #selector(togglePin), keyEquivalent: "")
-        pin.state = panel.level == .floating ? .on : .off
+        floatingSubscription = board.$floating.sink { [weak self] enabled in
+            self?.panel.level = enabled ? .floating : .normal
+            self?.pin.state = enabled ? .on : .off
+        }
         menu.addItem(withTitle: "用量统计…", action: #selector(showStatistics), keyEquivalent: "")
         menu.addItem(withTitle: "立即刷新", action: #selector(refresh), keyEquivalent: "r")
 #if canImport(Sparkle)
@@ -70,12 +80,74 @@ enum DailyToolsApp {
         menu.addItem(withTitle: "退出 " + DailyToolsApp.name, action: #selector(quit), keyEquivalent: "q")
         for entry in menu.items { entry.target = self }
         item.menu = menu
+        presentPanel(useDefaultPosition: !restored)
         resizeSubscription = board.objectWillChange.receive(on: DispatchQueue.main).sink { [weak self] _ in self?.resize() }
         timer = Timer.scheduledTimer(timeInterval: 300, target: self, selector: #selector(refresh), userInfo: nil, repeats: true)
         NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(refresh), name: NSWorkspace.didWakeNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(dayChanged), name: .NSCalendarDayChanged, object: nil)
         board.refresh()
     }
+    private func installMainMenu() {
+        let main = NSMenu()
+        let application = NSMenu(title: DailyToolsApp.name)
+        main.addItem(withTitle: DailyToolsApp.name, action: nil, keyEquivalent: "").submenu = application
+        func command(_ menu: NSMenu, _ title: String, _ action: Selector, key: String = "") {
+            menu.addItem(withTitle: title, action: action, keyEquivalent: key).target = self
+        }
+        command(application, "关于 " + DailyToolsApp.name, #selector(showAbout))
+        application.addItem(.separator())
+        command(application, "设置…", #selector(showSettings), key: ",")
+#if canImport(Sparkle)
+        command(application, "检查更新…", #selector(checkForUpdates))
+#endif
+        application.addItem(.separator())
+        application.addItem(withTitle: "隐藏 " + DailyToolsApp.name, action: #selector(NSApplication.hide(_:)), keyEquivalent: "h").target = NSApp
+        command(application, "退出 " + DailyToolsApp.name, #selector(quit), key: "q")
+
+        let edit = NSMenu(title: "编辑")
+        main.addItem(withTitle: edit.title, action: nil, keyEquivalent: "").submenu = edit
+        // Leave the target unset so the active text field handles the command.
+        edit.addItem(withTitle: "剪切", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
+        edit.addItem(withTitle: "复制", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+        edit.addItem(withTitle: "粘贴", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+        edit.addItem(withTitle: "全选", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+
+        let windows = NSMenu(title: "窗口")
+        main.addItem(withTitle: windows.title, action: nil, keyEquivalent: "").submenu = windows
+        command(windows, "显示面板", #selector(showPanel))
+        command(windows, "将面板移到内建显示器", #selector(moveToBuiltInDisplay))
+        windows.addItem(.separator())
+        command(windows, "立即刷新", #selector(refresh), key: "r")
+        command(windows, "用量统计…", #selector(showStatistics))
+        command(windows, "关闭窗口", #selector(closeCurrentWindow), key: "w")
+        NSApp.mainMenu = main
+        NSApp.windowsMenu = windows
+    }
+
+    @objc private func showAbout() {
+        let location = NSAttributedString(string: "应用位置\n" + Bundle.main.bundleURL.path)
+        NSApp.orderFrontStandardAboutPanel(options: [.credits: location])
+    }
+
+    @objc private func showSettings() {
+        if settingsWindow == nil {
+            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 300, height: 120),
+                                  styleMask: [.titled, .closable], backing: .buffered, defer: false)
+            window.title = "设置"
+            window.isReleasedWhenClosed = false
+            window.contentView = NSHostingView(rootView: PanelSettings(board: board))
+            window.center()
+            settingsWindow = window
+        }
+        NSApp.activate(ignoringOtherApps: true)
+        settingsWindow?.makeKeyAndOrderFront(nil)
+    }
+
+    @objc private func closeCurrentWindow() {
+        if NSApp.keyWindow === panel { hidePanel() }
+        else { NSApp.keyWindow?.performClose(nil) }
+    }
+
     @objc func showStatistics() {
         if statisticsWindow == nil {
             let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 680, height: 520),
@@ -91,14 +163,28 @@ enum DailyToolsApp {
         NSApp.activate(ignoringOtherApps: true)
     }
     @objc func dayChanged() { board.refreshDailyUsage() }
-    private func showOnPreferredScreen(useDefaultPosition: Bool = false) {
-        let builtIn = NSScreen.screens.first { screen in
+    private var builtInDisplay: NSScreen? {
+        NSScreen.screens.first { screen in
             guard let number = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber else {
                 return false
             }
             return CGDisplayIsBuiltin(number.uint32Value) != 0
         }
-        if let target = builtIn ?? NSScreen.main ?? NSScreen.screens.first {
+    }
+
+    func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        if item.action == #selector(moveToBuiltInDisplay) { return builtInDisplay != nil }
+        if item.action == #selector(closeCurrentWindow) { return NSApp.keyWindow != nil }
+        return true
+    }
+
+    @objc private func moveToBuiltInDisplay() {
+        guard builtInDisplay != nil else { return }
+        presentPanel(useDefaultPosition: true)
+    }
+
+    private func presentPanel(useDefaultPosition: Bool = false) {
+        if let target = builtInDisplay ?? NSScreen.main ?? NSScreen.screens.first {
             let area = target.visibleFrame
             let frame = panel.frame
             if useDefaultPosition || panel.screen != target || !area.intersects(frame) {
@@ -107,7 +193,9 @@ enum DailyToolsApp {
             }
         }
         resize()
-        panel.orderFrontRegardless()
+        NSApp.activate(ignoringOtherApps: true)
+        panel.makeKeyAndOrderFront(nil)
+        showing.title = "隐藏面板"
     }
 
     func resize() {
@@ -128,23 +216,24 @@ enum DailyToolsApp {
         if panel.isVisible {
             hidePanel()
         } else {
-            showOnPreferredScreen()
-            showing.title = "隐藏面板"
+            showPanel()
         }
     }
+    @objc private func showPanel() {
+        presentPanel()
+    }
+
     private func hidePanel() {
         panel.orderOut(nil)
         showing.title = "显示面板"
     }
     @objc func togglePin() {
-        panel.level = panel.level == .floating ? .normal : .floating
-        pin.state = panel.level == .floating ? .on : .off
-        UserDefaults.standard.set(panel.level == .floating, forKey: "floating")
+        board.floating.toggle()
     }
     @objc func quit() { NSApp.terminate(nil) }
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        showOnPreferredScreen()
-        showing.title = "隐藏面板"
+        guard showing != nil else { return true }
+        showPanel()
         return false
     }
 }
@@ -200,7 +289,7 @@ if CommandLine.arguments.contains("--usage-today") {
         let app = NSApplication.shared
         let delegate = AppDelegate()
         app.delegate = delegate
-        app.setActivationPolicy(.accessory)
+        app.setActivationPolicy(.regular)
         withExtendedLifetime(delegate) { app.run() }
     }
 }
