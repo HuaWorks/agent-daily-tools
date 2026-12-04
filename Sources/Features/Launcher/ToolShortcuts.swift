@@ -228,7 +228,7 @@ struct ToolShortcuts: NSViewRepresentable {
         func register(_ button: ToolShortcutButton, icon: NSImage?, for tool: Tool) {
             buttons[tool] = button
             activeIcons[tool] = icon
-            inactiveIcons[tool] = icon.map { makeInactiveIcon($0) }
+            inactiveIcons[tool] = icon.map { makeInactiveIcon($0, for: tool) }
             let launched = NSRunningApplication.runningApplications(withBundleIdentifier: tool.bundleID)
                 .contains { !$0.isTerminated }
             render(launched ? .running : .closed, for: tool)
@@ -258,15 +258,21 @@ struct ToolShortcuts: NSViewRepresentable {
 
         func stop() { monitor?.cancel(); monitor = nil }
 
-        private func makeInactiveIcon(_ icon: NSImage) -> NSImage {
-            let grayscale = icon.cgImage(forProposedRect: nil, context: nil, hints: nil).flatMap { image in
+        private func makeInactiveIcon(_ icon: NSImage, for tool: Tool) -> NSImage {
+            var mask = icon
+            // The Codex artwork has an opaque tile. Use luminance to keep its interior glyph visible.
+            if tool == .codex, let image = icon.cgImage(forProposedRect: nil, context: nil, hints: nil) {
                 let input = CIImage(cgImage: image)
-                let output = input.applyingFilter("CIColorControls", parameters: [kCIInputSaturationKey: 0])
-                return imageContext.createCGImage(output, from: input.extent)
-            }.map { NSImage(cgImage: $0, size: icon.size) } ?? icon
+                let output = input.applyingFilter("CIMaskToAlpha")
+                if let renderedMask = imageContext.createCGImage(output, from: input.extent) {
+                    mask = NSImage(cgImage: renderedMask, size: icon.size)
+                }
+            }
 
             return NSImage(size: icon.size, flipped: false) { rect in
-                grayscale.draw(in: rect, from: .zero, operation: .sourceOver, fraction: 0.6)
+                mask.draw(in: rect)
+                NSColor(srgbRed: 0.60, green: 0.60, blue: 0.60, alpha: 1).setFill()
+                rect.fill(using: .sourceIn)
                 return true
             }
         }
