@@ -8,5 +8,11 @@
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleVersion</key><string>1</string>
 <key>CFBundleShortVersionString</key><string>1.0</string>
+<key>UTExportedTypeDeclarations</key>
+<array><dict>
+    <key>UTTypeIdentifier</key><string>local.dailytools.service-card</string>
+    <key>UTTypeDescription</key><string>Agent Daily Tools service card</string>
+    <key>UTTypeConformsTo</key><array><string>public.data</string></array>
+</dict></array>
 <key>LSMinimumSystemVersion</key><string>13.0</string>
 </dict></plist>

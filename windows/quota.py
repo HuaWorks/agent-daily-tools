@@ -10,6 +10,8 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
+import provider_keys
+
 
 class Direct(HTTPRedirectHandler):
     def redirect_request(self, *args):
@@ -153,6 +155,11 @@ def query(name):
         if name == "Grok":
             return grok_quota() or "当前账号未返回额度"
         headers = {"Accept": "application/json"}
+        if name in provider_keys.PROVIDERS:
+            try:
+                token = provider_keys.load(name) or os.getenv(provider_keys.PROVIDERS[name])
+            except OSError:
+                return "无法读取 Windows 凭据，请右键卡片重新设置 API Key"
         if name == "Codex":
             root = Path(os.getenv("CODEX_HOME") or Path.home() / ".codex")
             login = read_json(root / "auth.json").get("tokens") or {}
@@ -168,15 +175,13 @@ def query(name):
             url = "https://api.anthropic.com/api/oauth/usage"
         elif name == "智谱 GLM Coding Plan":
             root = Path(os.getenv("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
-            token = os.getenv("ZHIPU_API_KEY") or zhipu_claude_key(read_json(root / "settings.json"))
+            token = token or zhipu_claude_key(read_json(root / "settings.json"))
             if not token:
-                return "请设置国内个人 Coding Plan 的 ZHIPU_API_KEY 后重开面板"
+                return "请右键卡片设置国内个人 Coding Plan 的 API Key"
             url = "https://open.bigmodel.cn/api/monitor/usage/quota/limit"
         elif name in ("DeepSeek", "MiMo"):
-            key = "DEEPSEEK_API_KEY" if name == "DeepSeek" else "MIMO_API_KEY"
-            token = os.getenv(key)
             if not token:
-                return f"请设置环境变量 {key} 后重开面板"
+                return "请右键卡片设置 API Key"
             url = ("https://api.deepseek.com/user/balance" if name == "DeepSeek" else
                    "https://token-plan-cn.xiaomimimo.com/v1/platform/token_plan")
         else:

@@ -38,11 +38,12 @@ struct QuotaCard: View {
                     .font(.system(size: 13, weight: .semibold)).foregroundStyle(tint)
                 Text(service.title).font(.system(size: 15, weight: .semibold))
                 Spacer()
-                if let q = state.quota {
+                if state.busy {
+                    Text("更新中…").font(.caption2).foregroundStyle(.secondary)
+                } else if let q = state.quota {
                     Text(q.date.formatted(date: .omitted, time: .shortened) + " 更新")
                         .font(.caption2).foregroundStyle(.secondary)
                 }
-                CardActions(board: board, service: service)
             }
             if let q = state.quota {
                 ForEach(Array(q.windows.enumerated()), id: \.offset) { _, w in
@@ -124,5 +125,6 @@ struct QuotaCard: View {
         }
         .padding(13)
         .background(RoundedRectangle(cornerRadius: 12).fill(.white.opacity(0.055)))
+        .modifier(CardActions(board: board, service: service))
     }
 }

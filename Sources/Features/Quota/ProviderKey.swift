@@ -51,11 +51,11 @@ func providerKey(_ service: Service, environment: String, prefix: String = "") t
             let settings = (try? JSONSerialization.jsonObject(with: data)) as? Object
             if let env = settings?["env"] as? Object, let key = zhipuClaudeKey(env) { return key }
         }
-        throw QueryError.message("未识别到智谱 Coding Plan 密钥，可在卡片的「…」菜单中设置")
+        throw QueryError.message("未识别到智谱 Coding Plan 密钥，可右键卡片设置")
     }
     if let contents = try? String(contentsOf: url, encoding: .utf8), let key = harnessKey(contents, named: name),
        key.hasPrefix(service == .deepSeek ? "sk-" : "tp-") { return key }
-    throw QueryError.message("请在卡片的「…」菜单中设置 API Key")
+    throw QueryError.message("请右键卡片设置 API Key")
 }
 
 func harnessKey(_ contents: String, named name: String) -> String? {

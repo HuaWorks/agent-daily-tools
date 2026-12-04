@@ -8,6 +8,7 @@ import wx
 import wx.adv
 
 import launcher
+import provider_keys
 import quota
 import updater
 from usage import SERVICES, compact, read_report
@@ -35,6 +36,67 @@ def button(parent, label, action):
     control = wx.Button(parent, label=label, style=wx.BU_EXACTFIT)
     control.Bind(wx.EVT_BUTTON, lambda _: action())
     return control
+
+
+class ReorderFeedback:
+    def __init__(self, owner):
+        self.owner = owner
+        self.preview = None
+        self.marker = None
+
+    def start(self, parent, name, bitmap=None):
+        self.clear()
+        preview = self.preview = wx.PopupWindow(self.owner, flags=wx.BORDER_SIMPLE)
+        preview.SetBackgroundColour("#eff4f8")
+        row = wx.BoxSizer(wx.HORIZONTAL)
+        padding = preview.FromDIP(8)
+        if bitmap and bitmap.IsOk():
+            icon = wx.StaticBitmap(preview, bitmap=bitmap)
+            row.Add(icon, 0, wx.ALIGN_CENTER_VERTICAL | wx.LEFT, padding)
+        label = wx.StaticText(preview, label=name)
+        label.SetForegroundColour("#1c2a35")
+        label.SetFont(label.GetFont().Bold())
+        row.Add(label, 0, wx.ALL | wx.ALIGN_CENTER_VERTICAL, padding)
+        preview.SetSizerAndFit(row)
+        self.marker = wx.Window(parent)
+        self.marker.SetBackgroundColour(wx.SystemSettings.GetColour(wx.SYS_COLOUR_HIGHLIGHT))
+        self.marker.Hide()
+
+    def track(self, point, target, after, horizontal):
+        if not self.preview:
+            return
+        offset = self.owner.FromDIP(14)
+        self.preview.Position(point, wx.Size(offset, offset))
+        if not self.preview.IsShown():
+            self.preview.Show()
+        if not target:
+            self.marker.Hide()
+            return
+        parent = self.marker.GetParent()
+        rect = target.GetScreenRect()
+        origin = parent.ScreenToClient(rect.GetPosition())
+        inset = self.owner.FromDIP(4)
+        thickness = self.owner.FromDIP(3)
+        if horizontal:
+            x = origin.x + (rect.width - thickness if after else 0)
+            self.marker.SetSize(x, origin.y + inset, thickness, max(1, rect.height - 2 * inset))
+        else:
+            y = origin.y + (rect.height - thickness if after else 0)
+            self.marker.SetSize(origin.x + inset, y, max(1, rect.width - 2 * inset), thickness)
+        self.marker.Show()
+        self.marker.Raise()
+
+    def clear(self):
+        for control in (self.preview, self.marker):
+            if control:
+                control.Hide()
+                control.Destroy()
+        self.preview = self.marker = None
+
+
+def insertion_index(order, source, target, after):
+    index = order.index(target)
+    return index - int(order.index(source) < index) + int(after)
 
 
 class Statistics(wx.Frame):
@@ -148,14 +210,22 @@ class Board(wx.Frame):
         super().__init__(None, title=TITLE, style=wx.DEFAULT_FRAME_STYLE & ~wx.MAXIMIZE_BOX)
         self.prefs = quota.read_json(PREFS)
         self.order = list(dict.fromkeys(s for s in self.prefs.get("services", DEFAULT_QUOTA_SERVICES) if s in QUOTA_SERVICES))
+        saved_tools = self.prefs.get("shortcuts")
+        names = saved_tools if isinstance(saved_tools, list) else launcher.TOOLS
+        self.shortcuts = list(dict.fromkeys(n for n in names if isinstance(n, str) and n in launcher.TOOLS))
         self.paths = self.prefs.get("paths", {})
         self.small = self.prefs.get("collapsed", False)
         self.expanded_style = self.GetWindowStyleFlag() | wx.STAY_ON_TOP
         self.drag_offset = None
+        self.pressed_tool = None
+        self.dragging_tool = False
+        self.drag_feedback = ReorderFeedback(self)
         self.report, self.quotas, self.jobs = {}, {}, set()
+        self.pending_key_refresh = set()
         self.stats = None
         self.closing = False
         self.apps = {}
+        self.running_tools = {}
         self.tools = {}
         self.offline = offline
         self.SetIcon(wx.ArtProvider.GetIcon(wx.ART_REPORT_VIEW, wx.ART_FRAME_ICON, (32, 32)))
@@ -182,10 +252,16 @@ class Board(wx.Frame):
                     size = self.FromDIP(24)
                     control.SetBitmap(wx.Bitmap(image.Scale(size, size, wx.IMAGE_QUALITY_HIGH)))
                     control.SetLabel("")
-            control.SetToolTip(name + " · 点击切换，右键选择程序")
-            control.Bind(wx.EVT_CONTEXT_MENU, lambda _, n=name: self.choose(n))
+            control.SetName(name)
+            control.Bind(wx.EVT_CONTEXT_MENU, lambda _, n=name: self.manage_shortcut(n))
+            control.Bind(wx.EVT_LEFT_DOWN, lambda event, n=name: self.press_shortcut(event, n))
+            control.Bind(wx.EVT_MOTION, self.drag_shortcut)
+            control.Bind(wx.EVT_LEFT_UP, self.release_shortcut)
+            control.Bind(wx.EVT_MOUSE_CAPTURE_LOST, lambda _: self.cancel_shortcut_drag())
             self.tools[name] = control
-            self.tool_grid.Add(control, 0, wx.EXPAND)
+        self.add_tool = button(panel, "＋", self.show_hidden_tools)
+        self.add_tool.SetToolTip("添加快捷工具")
+        self.add_tool.SetName("添加快捷工具")
         toolbar.Add(self.tool_grid, 1, wx.EXPAND)
         self.expand = button(panel, "⌄", self.toggle)
         self.expand.SetToolTip("展开面板")
@@ -194,6 +270,12 @@ class Board(wx.Frame):
         layout.Add(toolbar, 0, wx.EXPAND | wx.ALL, self.FromDIP(5))
         self.card_area = wx.ScrolledWindow(panel, style=wx.VSCROLL)
         self.card_area.SetScrollRate(0, self.FromDIP(12))
+        self.card_views = {}
+        self.pressed_card = None
+        self.dragging_card = False
+        self.card_area.Bind(wx.EVT_MOTION, self.drag_card)
+        self.card_area.Bind(wx.EVT_LEFT_UP, self.release_card)
+        self.card_area.Bind(wx.EVT_MOUSE_CAPTURE_LOST, lambda _: self.cancel_card_drag())
         self.cards = wx.BoxSizer(wx.VERTICAL)
         self.card_area.SetSizer(self.cards)
         layout.Add(self.card_area, 1, wx.EXPAND | wx.LEFT | wx.RIGHT, 10)
@@ -209,6 +291,7 @@ class Board(wx.Frame):
         self.update_error = ""
         self.tray = Tray(self)
         self.Bind(wx.EVT_CLOSE, self.on_close)
+        self.Bind(wx.EVT_CHAR_HOOK, self.cancel_reorder_on_escape)
         self.Bind(wx.EVT_MENU, lambda _: self.restore(), id=RESTORE_PANEL_COMMAND)
         self.Bind(wx.EVT_DISPLAY_CHANGED, self.on_display_change)
         self.Bind(wx.EVT_ICONIZE, self.on_iconize)
@@ -279,7 +362,7 @@ class Board(wx.Frame):
 
     def save(self):
         DATA.mkdir(parents=True, exist_ok=True)
-        self.prefs.update(services=self.order, paths=self.paths, collapsed=self.small, position=list(self.GetPosition()))
+        self.prefs.update(services=self.order, shortcuts=self.shortcuts, paths=self.paths, collapsed=self.small, position=list(self.GetPosition()))
         tmp = PREFS.with_suffix(".tmp")
         tmp.write_text(json.dumps(self.prefs, ensure_ascii=False), encoding="utf-8")
         tmp.replace(PREFS)
@@ -297,14 +380,28 @@ class Board(wx.Frame):
         if self.grip.HasCapture():
             self.grip.ReleaseMouse()
 
+    def cancel_reorder_on_escape(self, event):
+        if event.GetKeyCode() == wx.WXK_ESCAPE and (self.pressed_tool or self.pressed_card):
+            self.cancel_reorder()
+        else:
+            event.Skip()
+
+    def cancel_reorder(self):
+        if self.pressed_tool is not None:
+            self.cancel_shortcut_drag()
+        if self.pressed_card is not None:
+            self.cancel_card_drag()
+
     def toggle(self):
+        self.cancel_reorder()
         self.small = not self.small
         self.set_layout_mode()
         self.save()
 
     def set_layout_mode(self):
         self.SetWindowStyleFlag(wx.BORDER_SIMPLE | wx.STAY_ON_TOP if self.small else self.expanded_style)
-        self.tool_grid.SetCols(len(self.tools) if self.small else 3)
+        self.layout_shortcuts()
+        self.paint_tool_states()
         self.expand.Show(self.small)
         self.grip.Show(self.small)
         self.card_area.Show(not self.small)
@@ -312,9 +409,129 @@ class Board(wx.Frame):
         self.action_row.Show(not self.small)
         self.render()
 
+    def layout_shortcuts(self):
+        self.tool_grid.Clear(delete_windows=False)
+        can_add = not self.small and len(self.shortcuts) < len(self.tools)
+        slots = len(self.shortcuts) + int(can_add)
+        self.tool_grid.SetCols(max(1, slots) if self.small else min(3, slots))
+        for name, control in self.tools.items():
+            control.Show(name in self.shortcuts)
+        for name in self.shortcuts:
+            self.tool_grid.Add(self.tools[name], 0, wx.EXPAND)
+        self.add_tool.Show(can_add)
+        if can_add:
+            self.add_tool.SetLabel("＋" if self.shortcuts else "＋ 添加工具")
+            self.tool_grid.Add(self.add_tool, 0, wx.EXPAND)
+
+    def set_shortcuts(self, order):
+        self.shortcuts = order
+        self.layout_shortcuts()
+        self.render()
+        self.ensure_visible_position()
+        self.save()
+
+    def move_shortcut(self, source, target, after=None):
+        if source != target and source in self.shortcuts and target in self.shortcuts:
+            order = self.shortcuts.copy()
+            index = order.index(target) if after is None else insertion_index(order, source, target, after)
+            if index == order.index(source):
+                return
+            order.remove(source)
+            order.insert(index, source)
+            self.set_shortcuts(order)
+
+    def show_hidden_tools(self):
+        self.menu([(n, lambda name=n: self.set_shortcuts([*self.shortcuts, name]))
+                   for n in self.tools if n not in self.shortcuts], self.add_tool)
+
+    def manage_shortcut(self, name):
+        if self.small:
+            return
+        i = self.shortcuts.index(name)
+        choices = []
+        if i:
+            choices.append(("前移一位", lambda: self.move_shortcut(name, self.shortcuts[i - 1])))
+        if i + 1 < len(self.shortcuts):
+            choices.append(("后移一位", lambda: self.move_shortcut(name, self.shortcuts[i + 1])))
+        choices.append(("选择程序…", lambda: self.choose(name)))
+        choices.append(("从快捷栏移除", lambda: self.set_shortcuts([n for n in self.shortcuts if n != name])))
+        self.menu(choices, self.tools[name])
+
+    def press_shortcut(self, event, name):
+        if self.small:
+            event.Skip()  # Let the native button handle the launch click.
+            return
+        control = event.GetEventObject()
+        self.pressed_tool = name
+        self.press_point = wx.GetMousePosition()
+        control.SetFocus()
+        control.CaptureMouse()
+
+    def shortcut_at_pointer(self):
+        point = wx.GetMousePosition()
+        return next((n for n in self.shortcuts if self.tools[n].GetScreenRect().Contains(point)), None)
+
+    def drag_shortcut(self, event):
+        if self.pressed_tool is None or not event.Dragging():
+            event.Skip()
+            return
+        delta = wx.GetMousePosition() - self.press_point
+        if not self.dragging_tool and max(abs(delta.x), abs(delta.y)) < self.FromDIP(4):
+            return
+        if not self.dragging_tool:
+            self.dragging_tool = True
+            name = self.pressed_tool
+            self.drag_feedback.start(self.panel, name, self.tools[name].GetBitmap())
+        self.update_reorder_feedback()
+
+    def drop_position(self, horizontal):
+        point = wx.GetMousePosition()
+        if horizontal:
+            name = self.shortcut_at_pointer()
+            target = self.tools.get(name)
+        else:
+            name = self.card_at_pointer()
+            target = self.card_views.get(name)
+        if not target:
+            return None, False
+        rect = target.GetScreenRect()
+        after = point.x >= rect.x + rect.width / 2 if horizontal else point.y >= rect.y + rect.height / 2
+        return name, after
+
+    def update_reorder_feedback(self):
+        horizontal = self.dragging_tool
+        source = self.pressed_tool if horizontal else self.pressed_card
+        name, after = self.drop_position(horizontal)
+        controls = self.tools if horizontal else self.card_views
+        target = controls.get(name) if name != source else None
+        self.drag_feedback.track(wx.GetMousePosition(), target, after, horizontal)
+
+    def cancel_shortcut_drag(self):
+        source = self.pressed_tool
+        self.pressed_tool = None
+        self.drag_feedback.clear()
+        self.dragging_tool = False
+        if source and self.tools[source].HasCapture():
+            self.tools[source].ReleaseMouse()
+        self.paint_tool_states()
+
+    def release_shortcut(self, event):
+        source = self.pressed_tool
+        if source is None:
+            event.Skip()
+            return
+        dragging = self.dragging_tool
+        target, after = self.drop_position(horizontal=True)
+        self.cancel_shortcut_drag()
+        if dragging:
+            self.move_shortcut(source, target, after)
+        elif target == source:
+            self.activate(source)
+
     def render(self):
         self.panel.Freeze()
         try:
+            self.card_views.clear()
             self.cards.Clear(delete_windows=True)
             if self.small:
                 size = self.panel.GetSizer().GetMinSize()
@@ -326,21 +543,32 @@ class Board(wx.Frame):
             for name in self.order:
                 bucket = self.report.get("days", {}).get(today, {}).get(name, {})
                 rows = bucket.get("models", [])
+                card = wx.Panel(self.card_area)
+                self.card_views[name] = card
+                content = wx.BoxSizer(wx.VERTICAL)
                 line = wx.BoxSizer(wx.HORIZONTAL)
-                title = wx.StaticText(self.card_area, label=name)
+                title = wx.StaticText(card, label=name)
                 title.SetFont(title.GetFont().Bold())
                 line.Add(title, 1, wx.ALIGN_CENTER_VERTICAL)
-                line.Add(wx.StaticText(self.card_area, label="今日 " + compact(bucket.get("total", 0)) + " Token"), 0, wx.ALIGN_CENTER_VERTICAL | wx.RIGHT, 6)
-                more = button(self.card_area, "⋯", lambda n=name: self.manage(n))
-                line.Add(more)
-                self.cards.Add(line, 0, wx.EXPAND | wx.TOP, 4)
+                summary = "今日 " + compact(bucket.get("total", 0)) + " Token"
+                if name in self.jobs:
+                    summary = "更新中…  " + summary
+                tokens = wx.StaticText(card, label=summary)
+                line.Add(tokens, 0, wx.ALIGN_CENTER_VERTICAL)
+                content.Add(line, 0, wx.EXPAND | wx.TOP, 4)
                 text = self.quotas.get(name, "正在查询…")
                 if rows:
                     text += "\n" + "  ·  ".join(f"{r['model']}  {compact(r['total'])}" for r in rows)
-                detail = wx.StaticText(self.card_area, label=text)
+                detail = wx.StaticText(card, label=text)
                 detail.Wrap(self.FromDIP(360))
-                self.cards.Add(detail, 0, wx.EXPAND | wx.TOP | wx.BOTTOM, 4)
-                self.cards.Add(wx.StaticLine(self.card_area), 0, wx.EXPAND | wx.TOP, 3)
+                content.Add(detail, 0, wx.EXPAND | wx.TOP | wx.BOTTOM, 4)
+                content.Add(wx.StaticLine(card), 0, wx.EXPAND | wx.TOP, 3)
+                card.SetSizer(content)
+                self.cards.Add(card, 0, wx.EXPAND)
+                for control in (card, title, tokens, detail):
+                    control.SetToolTip("单击刷新额度与今日 Token，拖动排序，右键管理")
+                    control.Bind(wx.EVT_LEFT_DOWN, lambda _, n=name: self.press_card(n))
+                    control.Bind(wx.EVT_CONTEXT_MENU, lambda _, n=name: self.manage(n))
             self.card_area.FitInside()
             display = wx.Display.GetFromWindow(self)
             area = wx.Display(display if display != wx.NOT_FOUND else 0).GetClientArea()
@@ -351,28 +579,105 @@ class Board(wx.Frame):
             self.Layout()
         finally:
             self.panel.Thaw()
+        if self.dragging_tool or self.dragging_card:
+            self.update_reorder_feedback()
 
-    def menu(self, choices):
-        with wx.Menu() as menu:
+    def menu(self, choices, anchor=None):
+        menu = wx.Menu()
+        try:
             for label, fn in choices:
                 item = menu.Append(wx.ID_ANY, label)
                 menu.Bind(wx.EVT_MENU, lambda _, action=fn: wx.CallAfter(action), item)
-            self.PopupMenu(menu)
+            (anchor or self).PopupMenu(menu)
+        finally:
+            menu.Destroy()
+
+    def press_card(self, name):
+        self.pressed_card = name
+        self.card_press_point = wx.GetMousePosition()
+        self.card_area.CaptureMouse()
+
+    def card_at_pointer(self):
+        point = wx.GetMousePosition()
+        if self.card_area.GetScreenRect().Contains(point):
+            return next((n for n, card in self.card_views.items() if card.GetScreenRect().Contains(point)), None)
+        return None
+
+    def drag_card(self, event):
+        if self.pressed_card is None or not event.Dragging():
+            event.Skip()
+            return
+        delta = wx.GetMousePosition() - self.card_press_point
+        if not self.dragging_card and max(abs(delta.x), abs(delta.y)) < self.FromDIP(4):
+            return
+        if not self.dragging_card:
+            self.dragging_card = True
+            self.drag_feedback.start(self.card_area, self.pressed_card)
+        y = self.card_area.ScreenToClient(wx.GetMousePosition()).y
+        edge = self.FromDIP(16)
+        if y < edge:
+            self.card_area.ScrollLines(-1)
+        elif y >= self.card_area.GetClientSize().height - edge:
+            self.card_area.ScrollLines(1)
+        self.update_reorder_feedback()
+
+    def cancel_card_drag(self):
+        self.pressed_card = None
+        self.dragging_card = False
+        self.drag_feedback.clear()
+        if self.card_area.HasCapture():
+            self.card_area.ReleaseMouse()
+
+    def release_card(self, event):
+        source = self.pressed_card
+        if source is None:
+            event.Skip()
+            return
+        dragging = self.dragging_card
+        target, after = self.drop_position(horizontal=False)
+        self.cancel_card_drag()
+        if dragging and target and source != target:
+            index = insertion_index(self.order, source, target, after)
+            if index != self.order.index(source):
+                self.change_card(source, index)
+        elif not dragging and target == source:
+            self.refresh_card(source)
+
+    def change_card(self, name, index):
+        if name not in self.order:
+            return
+        self.order.remove(name)
+        if index is not None:
+            self.order.insert(index, name)
+        self.save()
+        self.render()
 
     def manage(self, name):
         i = self.order.index(name)
-        def change(target):
-            self.order.remove(name)
-            if target is not None:
-                self.order.insert(target, name)
-            self.save()
-            self.render()
-        choices = []
+        choices = [("立即刷新", lambda: self.refresh_card(name))]
+        if name in provider_keys.PROVIDERS:
+            choices.append(("设置 API Key…", lambda: self.configure_key(name)))
         if i:
-            choices.append(("上移", lambda: change(i - 1)))
-        if i < len(self.order) - 1:
-            choices.append(("下移", lambda: change(i + 1)))
-        self.menu(choices + [("移除卡片", lambda: change(None))])
+            choices.append(("前移一位", lambda: self.change_card(name, i - 1)))
+        if i + 1 < len(self.order):
+            choices.append(("后移一位", lambda: self.change_card(name, i + 1)))
+        self.menu(choices + [("隐藏卡片", lambda: self.change_card(name, None))])
+
+    def configure_key(self, name):
+        with wx.PasswordEntryDialog(self, "输入官方密钥，保存到本机 Windows 凭据管理器。", name + " API Key") as dialog:
+            if dialog.ShowModal() != wx.ID_OK:
+                return
+            try:
+                provider_keys.save(name, dialog.GetValue().strip())
+            except (ValueError, OSError) as error:
+                message = str(error) if isinstance(error, ValueError) else "无法保存到 Windows 凭据管理器"
+                wx.MessageBox(message, TITLE, wx.OK | wx.ICON_ERROR, self)
+                return
+        if name in self.jobs:
+            self.pending_key_refresh.add(name)
+        else:
+            self.query(name)
+            self.render()
 
     def add(self):
         def append(name):
@@ -401,11 +706,16 @@ class Board(wx.Frame):
             wx.MessageBox("无法打开程序，请右键按钮重新选择可执行文件。", TITLE, parent=self)
 
     def tool_state(self):
-        running = launcher.windows(self.paths)
+        self.running_tools = launcher.windows(self.paths)
+        self.paint_tool_states()
+
+    def paint_tool_states(self):
         for name, control in self.tools.items():
-            active = running.get(name)
-            control.SetBackgroundColour("#80cfb5" if active else "#d6d8db")
-            control.SetToolTip(name + (" · 已启动" if active else " · 未找到已打开的窗口") + " · 右键选择程序")
+            active = self.running_tools.get(name)
+            color = "#80cfb5" if active else "#d6d8db"
+            control.SetBackgroundColour(color)
+            hint = " · 点击切换" if self.small else " · 拖动排序，右键管理"
+            control.SetToolTip(name + (" · 已启动" if active else " · 未找到已打开的窗口") + hint)
             control.Refresh()
 
     def job(self, key, work, done):
@@ -432,11 +742,15 @@ class Board(wx.Frame):
     def query(self, name):
         def done(value):
             self.quotas[name] = value
+            if name in self.pending_key_refresh:
+                self.pending_key_refresh.remove(name)
+                if name in self.order:
+                    self.query(name)
             self.render()
         if not self.offline:
             self.job(name, lambda: quota.query(name), done)
 
-    def refresh(self):
+    def refresh_usage(self):
         def done(value):
             self.report = value
             errors = value["issues"]
@@ -448,6 +762,14 @@ class Board(wx.Frame):
                 self.stats.render()
         self.status.SetLabel("同步用量中…")
         self.job("usage", lambda: read_report("sync", DB), done)
+
+    def refresh_card(self, name):
+        self.refresh_usage()
+        self.query(name)
+        self.render()
+
+    def refresh(self):
+        self.refresh_usage()
         for name in self.order:
             self.query(name)
 
@@ -499,6 +821,7 @@ class Board(wx.Frame):
         if self.closing:
             return
         self.closing = True
+        self.cancel_reorder()
         self.save()
         self.tools_timer.Stop()
         self.refresh_timer.Stop()
@@ -540,11 +863,13 @@ def main(smoke=False):
             if frame.small != small:
                 frame.toggle()
             frame.render()
-            positions = {control.GetPosition().y for control in frame.tools.values()}
-            assert len(positions) == (1 if small else 2)
+            slots = [frame.tools[n] for n in frame.shortcuts]
+            if frame.add_tool.IsShown():
+                slots.append(frame.add_tool)
+            assert len({control.GetPosition().y for control in slots}) == (min(1, len(slots)) if small else (len(slots) + 2) // 3)
             assert frame.expand.IsShown() == small and frame.grip.IsShown() == small
             assert frame.card_area.IsShown() != small and frame.status.IsShown() != small
-            assert all(control.IsShown() for control in frame.tools.values())
+            assert all(btn.IsShown() == (name in frame.shortcuts) for name, btn in frame.tools.items())
             if small:
                 assert not frame.cards.GetItemCount()
                 assert frame.GetClientSize().height < frame.FromDIP(70)

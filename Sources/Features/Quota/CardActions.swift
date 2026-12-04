@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 
 extension Service {
     var title: String {
@@ -22,34 +23,91 @@ extension Service {
     }
 }
 
-struct CardActions: View {
-    @ObservedObject var board: Board
+private struct ServiceCardDrag: Codable, Transferable {
     let service: Service
 
-    var body: some View {
-        Menu {
-            Button("前移一位") { board.move(service, by: -1) }
-                .disabled(board.layout.first == service)
-            Button("后移一位") { board.move(service, by: 1) }
-                .disabled(board.layout.last == service)
-            Divider()
-            if service == .antigravity || service == .zhipu {
-                Button("立即查询额度") { board.refreshQuota(service) }
-                    .disabled(board.cards[service]?.busy == true)
-            }
-            if service.supportsProviderKey {
-                Button("设置 API Key…") { configureKey() }
-                    .disabled(board.cards[service]?.busy == true)
-            }
-            Button("从看板移除") { board.remove(service) }
-        } label: {
-            Image(systemName: "ellipsis.circle").frame(width: 22, height: 22)
+    static let contentType = UTType(exportedAs: "local.dailytools.service-card")
+
+    static var transferRepresentation: some TransferRepresentation {
+        CodableRepresentation(contentType: contentType)
+            .visibility(.ownProcess)
+    }
+}
+
+private struct CardDrop: DropDelegate {
+    let height: CGFloat
+    @Binding var insertAfter: Bool?
+    let move: @MainActor (Service, Bool) -> Void
+
+    func dropEntered(info: DropInfo) { insertAfter = info.location.y >= height / 2 }
+
+    func dropUpdated(info: DropInfo) -> DropProposal? {
+        let after = info.location.y >= height / 2
+        if insertAfter != after { insertAfter = after }
+        return DropProposal(operation: .move)
+    }
+
+    func dropExited(info: DropInfo) { insertAfter = nil }
+
+    func performDrop(info: DropInfo) -> Bool {
+        insertAfter = nil
+        guard let provider = info.itemProviders(for: [ServiceCardDrag.contentType]).first else { return false }
+        let after = info.location.y >= height / 2
+        _ = provider.loadTransferable(type: ServiceCardDrag.self) { result in
+            guard case .success(let payload) = result else { return }
+            Task { @MainActor in move(payload.service, after) }
         }
-        .menuStyle(.borderlessButton)
-        .menuIndicator(.hidden)
-        .fixedSize()
-        .help(service.title + "卡片操作")
-        .accessibilityLabel(service.title + "卡片操作")
+        return true
+    }
+}
+
+struct CardActions: ViewModifier {
+    @ObservedObject var board: Board
+    let service: Service
+    @State private var insertAfter: Bool?
+    @State private var height: CGFloat = 0
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private func refresh() {
+        board.refreshQuota(service)
+        board.refreshDailyUsage()
+    }
+
+    func body(content: Content) -> some View {
+        content
+            .contentShape(Rectangle())
+            .onTapGesture(perform: refresh)
+            .draggable(ServiceCardDrag(service: service)) {
+                ReorderPreview(title: service.title, icon: Image(systemName: service.symbol))
+            }
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
+            .onDrop(of: [ServiceCardDrag.contentType], delegate: CardDrop(height: height, insertAfter: $insertAfter) { source, after in
+                withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) {
+                    board.move(source, to: service, after: after)
+                }
+            })
+            .overlay(alignment: insertAfter == true ? .bottom : .top) {
+                if insertAfter != nil {
+                    Capsule().fill(Color.accentColor).frame(height: 3)
+                        .padding(.horizontal, 6)
+                        .allowsHitTesting(false)
+                }
+            }
+            .contextMenu {
+                Button("立即刷新", action: refresh)
+                if service.supportsProviderKey {
+                    Button("设置 API Key…") { configureKey() }
+                        .disabled(board.cards[service]?.busy == true)
+                }
+                Divider()
+                if let i = board.layout.firstIndex(of: service) {
+                    if i > 0 { Button("前移一位") { board.move(service, to: board.layout[i - 1]) } }
+                    if i + 1 < board.layout.count { Button("后移一位") { board.move(service, to: board.layout[i + 1]) } }
+                }
+                Button("隐藏卡片") { board.remove(service) }
+            }
+            .help("单击刷新额度与今日 Token，拖动排序，右键管理")
+            .accessibilityAction(named: "立即刷新", refresh)
     }
 
     @MainActor private func configureKey() {

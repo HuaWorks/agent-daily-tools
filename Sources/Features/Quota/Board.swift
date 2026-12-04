@@ -8,14 +8,45 @@ struct CardState {
     var retryAfter: Date?
 }
 
+private extension Array where Element: Equatable {
+    func moving(_ source: Element, to target: Element, after: Bool?) -> Self? {
+        guard source != target, let from = firstIndex(of: source), let to = firstIndex(of: target) else { return nil }
+        var destination = to
+        if let after {
+            destination = to - (from < to ? 1 : 0) + (after ? 1 : 0)
+        }
+        guard from != destination else { return nil }
+        var result = self
+        result.insert(result.remove(at: from), at: destination)
+        return result
+    }
+}
+
 @MainActor final class Board: ObservableObject {
     private let defaults: UserDefaults
     @Published private(set) var layout: [Service] {
         didSet { defaults.set(layout.map(\.rawValue), forKey: "boardVisibleServices") }
     }
 
+    @Published private(set) var shortcuts: [Tool] {
+        didSet { defaults.set(shortcuts.map(\.rawValue), forKey: "visibleToolShortcuts") }
+    }
+
+    func addShortcut(_ tool: Tool) {
+        if !shortcuts.contains(tool) { shortcuts.append(tool) }
+    }
+
+    func hideShortcut(_ tool: Tool) { shortcuts.removeAll { $0 == tool } }
+
+    func moveShortcut(_ tool: Tool, to target: Tool, after: Bool? = nil) {
+        if let ordered = shortcuts.moving(tool, to: target, after: after) { shortcuts = ordered }
+    }
+
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
+        var seenTools = Set<Tool>()
+        shortcuts = defaults.stringArray(forKey: "visibleToolShortcuts")?.compactMap(Tool.init(rawValue:))
+            .filter { seenTools.insert($0).inserted } ?? Tool.allCases
         floating = defaults.object(forKey: "floating") as? Bool ?? true
         let services: [Service]
         let saved = defaults.stringArray(forKey: "boardVisibleServices")
@@ -69,9 +100,8 @@ struct CardState {
 
     func remove(_ service: Service) { layout.removeAll { $0 == service } }
 
-    func move(_ service: Service, by offset: Int) {
-        guard let from = layout.firstIndex(of: service), layout.indices.contains(from + offset) else { return }
-        layout.swapAt(from, from + offset)
+    func move(_ service: Service, to target: Service, after: Bool? = nil) {
+        if let ordered = layout.moving(service, to: target, after: after) { layout = ordered }
     }
 
     @Published var usageReport: UsageReport?

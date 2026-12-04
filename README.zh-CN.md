@@ -21,7 +21,7 @@ macOS 和 Windows 安装版可在菜单栏或托盘选择「检查更新…」�
 
 ## 主要功能
 
-- **一键切换工具。** 打开或切换到 Claude Code、Codex、DeepSeek Harness、Cursor、Antigravity 和 ZCode。快捷栏显示哪些应用正在运行，并在支持的工具上显示活动状态。
+- **一键切换工具。** 打开或切换到 Claude Code、Codex、DeepSeek Harness、Cursor、Antigravity 和 ZCode。展开面板后，拖动图标时，竖线表示松手后的插入位置，右键可移除，点快捷栏末尾的「＋」可加回。折叠和展开共用同一顺序。快捷栏显示哪些应用正在运行，并在支持的工具上显示活动状态。
 - **查看额度和余额。** 集中查看 Codex 和 Claude 使用额度、Grok 用量、Antigravity 模型额度、DeepSeek 余额以及小米 MiMo Token Plan 积分。服务卡片可以添加、移除和排序。
 - **查看本机今日 Token。** 按模型汇总 Token 用量，记录中有缓存读取数据时会一并显示。支持读取 Codex、Claude Code、DeepSeek Harness、Grok CLI、MiMo Code 和 OpenCode 的本机记录。
 - **查看用量趋势。** 打开统计窗口，按近 7 天、近 30 天或全部历史查看每日 Token，用服务筛选或点击某一天查看模型明细。用量保存在本机 SQLite 数据库，首次会补录近 30 天内仍可读取的记录。
@@ -29,15 +29,15 @@ macOS 和 Windows 安装版可在菜单栏或托盘选择「检查更新…」�
 
 ## 服务配置
 
-通过面板顶部的「＋」添加卡片，通过卡片的「⋯」调整顺序或移除。用面板的刷新按钮更新额度。可以只配置自己使用的服务。
+展开面板后，单击服务卡片即可刷新该服务的额度并同步本机今日 Token 用量。拖到另一张卡片的上半部或下半部，沿横线松手即可排在它前面或后面，右键选择「隐藏卡片」，点「＋」可加回。面板的刷新按钮会更新所有可见服务。
 
 | 服务 | 配置方式 |
 | --- | --- |
 | Codex、Claude Code | 在对应工具中登录，再刷新面板。 |
 | Grok | 安装官方 Grok CLI，运行 `grok login`。 |
 | Antigravity | 安装官方 CLI，运行 `agy` 登录。 |
-| DeepSeek、小米 MiMo Token Plan | macOS 可在卡片「⋯」菜单中输入密钥。Windows 分别使用 `DEEPSEEK_API_KEY`、`MIMO_API_KEY` 环境变量。 |
-| 智谱 GLM Coding Plan | 添加卡片，可复用指向智谱国内官方接口的 Claude Code 配置，或设置 `ZHIPU_API_KEY`。macOS 也可在卡片菜单输入密钥。 |
+| DeepSeek、小米 MiMo Token Plan | 右键卡片选择「设置 API Key…」。Windows 也可分别使用 `DEEPSEEK_API_KEY`、`MIMO_API_KEY` 环境变量。 |
+| 智谱 GLM Coding Plan | 添加卡片，可复用指向智谱国内官方接口的 Claude Code 配置，或设置 `ZHIPU_API_KEY`。也可右键卡片输入密钥。 |
 
 ## 常见问题
 
@@ -47,7 +47,7 @@ macOS 和 Windows 安装版可在菜单栏或托盘选择「检查更新…」�
 
 ## 数据与隐私
 
-今日 Token 用量基于受支持工具的本机会话文件和数据库在当前电脑上计算。查询额度或余额时，应用使用现有登录凭据或 API Key 请求对应服务。macOS 版将面板中输入的 API Key 保存在钥匙串，Windows 版从环境变量读取密钥。
+今日 Token 用量基于受支持工具的本机会话文件和数据库在当前电脑上计算。查询额度或余额时，应用使用现有登录凭据或 API Key 请求对应服务。面板中输入的 API Key 保存在当前用户的 macOS 钥匙串或 Windows 凭据管理器中。
 
 ## 参与贡献
 

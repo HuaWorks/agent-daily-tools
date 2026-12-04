@@ -16,7 +16,7 @@ struct QuotaSection: View {
         if board.layout.isEmpty {
             AddServiceMenu(board: board)
         } else {
-            let maxHeight = max(180, (NSScreen.screens.map { $0.visibleFrame.height }.min() ?? 800) - 141 - ToolShortcuts.height(compact: false))
+            let maxHeight = max(180, (NSScreen.screens.map { $0.visibleFrame.height }.min() ?? 800) - 141 - ToolShortcuts.height(compact: false, shown: board.shortcuts.count))
             ViewThatFits(in: .vertical) {
                 cards.fixedSize(horizontal: false, vertical: true)
                 ScrollView { cards }.frame(height: maxHeight)

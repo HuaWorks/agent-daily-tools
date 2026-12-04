@@ -21,7 +21,7 @@ On macOS and the Windows installed edition, choose **检查更新…** in the me
 
 ## What it does
 
-- **Switch tools in one click.** Open or focus Claude Code, Codex, DeepSeek Harness, Cursor, Antigravity, and ZCode. The shortcut row shows which apps are running, with activity indicators where supported.
+- **Switch tools in one click.** Open or focus Claude Code, Codex, DeepSeek Harness, Cursor, Antigravity, and ZCode. In the expanded panel, drag shortcuts to the vertical insertion line to reorder, right-click to remove, and use **＋** at the end of the row to add hidden tools back. Both layouts use the same order. The shortcut row shows which apps are running, with activity indicators where supported.
 - **Check quotas and balances.** See Codex and Claude usage limits, Grok usage, Antigravity model quotas, DeepSeek balances, and Xiaomi MiMo Token Plan credits. Add, remove, and reorder service cards.
 - **See today's local token usage.** View totals by model, including cached reads where the logs provide them. Supported local sources include Codex, Claude Code, DeepSeek Harness, Grok CLI, MiMo Code, and OpenCode.
 - **Explore usage history.** Open the statistics window to see daily tokens over the last 7 days, 30 days, or all time. Filter by service or click a day for model totals. History is stored locally in SQLite, starting with available records from the past 30 days.
@@ -29,15 +29,15 @@ On macOS and the Windows installed edition, choose **检查更新…** in the me
 
 ## Service setup
 
-Use **＋** in the panel header to add a card and **…** on a card to reorder or remove it. Use the panel refresh control to update quotas. Configure the services you use.
+In the expanded panel, click a card to refresh its quota and sync today’s local token usage. Drag it over the upper or lower half of another card and release at the highlighted edge to place it before or after that card. Right-click to hide a card and use **＋** to add it back. The panel refresh control updates all visible services.
 
 | Service | Setup |
 | --- | --- |
 | Codex and Claude Code | Sign in to the relevant tool, then refresh the panel. |
 | Grok | Install the official Grok CLI and run `grok login`. |
 | Antigravity | Install the official CLI and sign in with `agy`. |
-| DeepSeek and Xiaomi MiMo Token Plan | On macOS, enter the key from the card's **…** menu. On Windows, set `DEEPSEEK_API_KEY` or `MIMO_API_KEY` respectively. |
-| Zhipu GLM Coding Plan | Add the card and use Claude Code settings that point to the official mainland China endpoint, or set `ZHIPU_API_KEY`. On macOS you can also enter the key from the card menu. |
+| DeepSeek and Xiaomi MiMo Token Plan | Right-click the card to set an API key. On Windows you can also set `DEEPSEEK_API_KEY` or `MIMO_API_KEY` respectively. |
+| Zhipu GLM Coding Plan | Add the card and use Claude Code settings that point to the official mainland China endpoint, or set `ZHIPU_API_KEY`. You can also enter the key by right-clicking the card. |
 
 ## Troubleshooting
 
@@ -47,7 +47,7 @@ Use **＋** in the panel header to add a card and **…** on a card to reorder o
 
 ## Data and privacy
 
-The app calculates daily token usage on your computer from supported clients' local session files and databases. For quota and balance checks, it uses your existing sign-in credentials or API key to query the relevant provider. On macOS, API keys entered in the panel are stored in Keychain. The Windows edition reads API keys from environment variables.
+The app calculates daily token usage on your computer from supported clients' local session files and databases. For quota and balance checks, it uses your existing sign-in credentials or API key to query the relevant provider. Keys entered in the panel are stored in the current user’s macOS Keychain or Windows Credential Manager.
 
 ## Contribute
 

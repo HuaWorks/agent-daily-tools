@@ -13,15 +13,13 @@ struct DailyToolsPanel: View {
                         .font(.caption2).foregroundStyle(.secondary)
                         .frame(width: 16, height: 38)
                         .overlay(DragArea())
-                    ToolShortcuts(compact: true)
-                        .frame(height: ToolShortcuts.height(compact: true))
+                    shortcuts
                     toggleButton
                 }
             } else {
                 VStack(alignment: .leading, spacing: 9) {
                     header
-                    ToolShortcuts(compact: false)
-                        .frame(height: ToolShortcuts.height(compact: false))
+                    shortcuts
                     QuotaSection(board: board)
                 }
             }
@@ -31,6 +29,12 @@ struct DailyToolsPanel: View {
         .clipShape(RoundedRectangle(cornerRadius: 16))
         .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(.white.opacity(0.13)).allowsHitTesting(false))
         .environment(\.colorScheme, .dark)
+    }
+
+    private var shortcuts: some View {
+        ToolShortcuts(board: board, compact: board.collapsed)
+            .id(board.shortcuts)
+            .frame(height: ToolShortcuts.height(compact: board.collapsed, shown: board.shortcuts.count))
     }
 
     private var header: some View {
