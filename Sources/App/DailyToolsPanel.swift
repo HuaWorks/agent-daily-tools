@@ -9,10 +9,8 @@ struct DailyToolsPanel: View {
         Group {
             if board.collapsed {
                 HStack(spacing: 4) {
-                    Image(systemName: "line.3.horizontal")
-                        .font(.caption2).foregroundStyle(.secondary)
+                    DragArea()
                         .frame(width: 16, height: 38)
-                        .overlay(DragArea())
                     shortcuts
                     toggleButton
                 }
@@ -39,13 +37,11 @@ struct DailyToolsPanel: View {
 
     private var header: some View {
         HStack(spacing: 5) {
-            HStack(spacing: 8) {
-                Image(systemName: "line.3.horizontal").font(.caption).foregroundStyle(.secondary)
-                Text(DailyToolsApp.name).font(.system(size: 16, weight: .semibold))
-                Spacer(minLength: 0)
-            }
-            .frame(height: 24)
-            .overlay(DragArea())
+            Text(DailyToolsApp.name)
+                .font(.system(size: 16, weight: .semibold))
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .frame(height: 24)
+                .overlay(DragArea())
             if !board.layout.isEmpty && board.layout.count < Service.allCases.count {
                 AddServiceMenu(board: board)
             }

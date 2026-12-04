@@ -232,14 +232,16 @@ class Board(wx.Frame):
         panel = self.panel = wx.Panel(self)
         layout = wx.BoxSizer(wx.VERTICAL)
         toolbar = wx.BoxSizer(wx.HORIZONTAL)
-        self.grip = wx.StaticText(panel, label="≡")
-        self.grip.SetToolTip("拖动以移动面板")
-        self.grip.SetCursor(wx.Cursor(wx.CURSOR_SIZING))
-        self.grip.Bind(wx.EVT_LEFT_DOWN, self.begin_drag)
-        self.grip.Bind(wx.EVT_MOTION, self.drag)
-        self.grip.Bind(wx.EVT_LEFT_UP, self.end_drag)
-        self.grip.Bind(wx.EVT_MOUSE_CAPTURE_LOST, self.end_drag)
-        toolbar.Add(self.grip, 0, wx.ALIGN_CENTER_VERTICAL | wx.RIGHT, self.FromDIP(4))
+        self.drag_area = wx.Window(panel, style=wx.BORDER_NONE)
+        self.drag_area.SetMinSize(self.FromDIP((16, 1)))
+        self.drag_area.SetName("移动面板")
+        self.drag_area.SetToolTip("拖动以移动面板")
+        self.drag_area.SetCursor(wx.Cursor(wx.CURSOR_SIZING))
+        self.drag_area.Bind(wx.EVT_LEFT_DOWN, self.begin_drag)
+        self.drag_area.Bind(wx.EVT_MOTION, self.drag)
+        self.drag_area.Bind(wx.EVT_LEFT_UP, self.end_drag)
+        self.drag_area.Bind(wx.EVT_MOUSE_CAPTURE_LOST, self.end_drag)
+        toolbar.Add(self.drag_area, 0, wx.EXPAND | wx.RIGHT, self.FromDIP(4))
         self.tool_grid = wx.GridSizer(cols=3, vgap=4, hgap=4)
         for name in launcher.TOOLS:
             control = button(panel, {"Claude Code":"Cl", "Codex":"Cx", "DeepSeek Harness":"DS", "Cursor":"Cu", "Antigravity":"Ag", "ZCode":"Zc"}[name],
@@ -369,7 +371,7 @@ class Board(wx.Frame):
 
     def begin_drag(self, event):
         self.drag_offset = wx.GetMousePosition() - self.GetPosition()
-        self.grip.CaptureMouse()
+        self.drag_area.CaptureMouse()
 
     def drag(self, event):
         if self.drag_offset is not None and event.Dragging():
@@ -377,8 +379,8 @@ class Board(wx.Frame):
 
     def end_drag(self, event):
         self.drag_offset = None
-        if self.grip.HasCapture():
-            self.grip.ReleaseMouse()
+        if self.drag_area.HasCapture():
+            self.drag_area.ReleaseMouse()
 
     def cancel_reorder_on_escape(self, event):
         if event.GetKeyCode() == wx.WXK_ESCAPE and (self.pressed_tool or self.pressed_card):
@@ -403,7 +405,7 @@ class Board(wx.Frame):
         self.layout_shortcuts()
         self.paint_tool_states()
         self.expand.Show(self.small)
-        self.grip.Show(self.small)
+        self.drag_area.Show(self.small)
         self.card_area.Show(not self.small)
         self.action_row.GetSizer().ShowItems(not self.small)
         self.action_row.Show(not self.small)
@@ -867,7 +869,7 @@ def main(smoke=False):
             if frame.add_tool.IsShown():
                 slots.append(frame.add_tool)
             assert len({control.GetPosition().y for control in slots}) == (min(1, len(slots)) if small else (len(slots) + 2) // 3)
-            assert frame.expand.IsShown() == small and frame.grip.IsShown() == small
+            assert frame.expand.IsShown() == small and frame.drag_area.IsShown() == small
             assert frame.card_area.IsShown() != small and frame.status.IsShown() != small
             assert all(btn.IsShown() == (name in frame.shortcuts) for name, btn in frame.tools.items())
             if small:
