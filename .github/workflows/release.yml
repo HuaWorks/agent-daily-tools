@@ -1,4 +1,4 @@
-name: macOS and Windows release draft
+name: macOS and Windows release
 on:
   push:
     tags: ['v*']
@@ -103,7 +103,7 @@ jobs:
         with:
           name: windows-update
           path: build/windows-update
-      - name: Create GitHub release draft
+      - name: Publish latest stable GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
@@ -111,4 +111,4 @@ jobs:
           gh release create "$GITHUB_REF_NAME" build/release/*.dmg build/release/*.sha256 \
             build/windows-release/*.zip build/windows-release/*.sha256 \
             build/windows-update/* build/release/appcast.xml --repo "$GITHUB_REPOSITORY" --verify-tag \
-            --draft --title "$GITHUB_REF_NAME" --generate-notes
+            --latest --title "$GITHUB_REF_NAME" --generate-notes
