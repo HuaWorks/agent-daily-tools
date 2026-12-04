@@ -32,9 +32,18 @@ private final class LauncherPanel: NSPanel {
 
     @objc private func checkForUpdates() { updater.checkForUpdates(nil) }
 
-    @objc private func toggleAutomaticUpdates(_ sender: NSMenuItem) {
+    @objc private func toggleAutomaticChecks() {
         updater.updater.automaticallyChecksForUpdates.toggle()
-        sender.state = updater.updater.automaticallyChecksForUpdates ? .on : .off
+    }
+
+    @objc private func toggleAutomaticInstallation() { updater.updater.automaticallyDownloadsUpdates.toggle() }
+
+    private func addUpdateCommands(to menu: NSMenu) {
+        for (title, action) in [("检查更新…", #selector(checkForUpdates)),
+                                ("自动检查更新", #selector(toggleAutomaticChecks)),
+                                ("自动下载并安装", #selector(toggleAutomaticInstallation))] {
+            menu.addItem(withTitle: title, action: action, keyEquivalent: "").target = self
+        }
     }
 #endif
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -72,9 +81,8 @@ private final class LauncherPanel: NSPanel {
         menu.addItem(withTitle: "立即刷新", action: #selector(refresh), keyEquivalent: "r")
 #if canImport(Sparkle)
         menu.addItem(.separator())
-        menu.addItem(withTitle: "检查更新…", action: #selector(checkForUpdates), keyEquivalent: "")
-        let automaticUpdates = menu.addItem(withTitle: "自动检查更新", action: #selector(toggleAutomaticUpdates(_:)), keyEquivalent: "")
-        automaticUpdates.state = updater.updater.automaticallyChecksForUpdates ? .on : .off
+        addUpdateCommands(to: menu)
+        _ = updater // Start Sparkle at launch even when the menus are never opened.
 #endif
         menu.addItem(.separator())
         menu.addItem(withTitle: "退出 " + DailyToolsApp.name, action: #selector(quit), keyEquivalent: "q")
@@ -98,7 +106,7 @@ private final class LauncherPanel: NSPanel {
         application.addItem(.separator())
         command(application, "设置…", #selector(showSettings), key: ",")
 #if canImport(Sparkle)
-        command(application, "检查更新…", #selector(checkForUpdates))
+        addUpdateCommands(to: application)
 #endif
         application.addItem(.separator())
         application.addItem(withTitle: "隐藏 " + DailyToolsApp.name, action: #selector(NSApplication.hide(_:)), keyEquivalent: "h").target = NSApp
@@ -173,6 +181,15 @@ private final class LauncherPanel: NSPanel {
     }
 
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
+#if canImport(Sparkle)
+        if item.action == #selector(toggleAutomaticChecks) {
+            item.state = updater.updater.automaticallyChecksForUpdates ? .on : .off
+        }
+        if item.action == #selector(toggleAutomaticInstallation) {
+            item.state = updater.updater.automaticallyDownloadsUpdates ? .on : .off
+            return updater.updater.automaticallyChecksForUpdates && updater.updater.allowsAutomaticUpdates
+        }
+#endif
         if item.action == #selector(moveToBuiltInDisplay) { return builtInDisplay != nil }
         if item.action == #selector(closeCurrentWindow) { return NSApp.keyWindow != nil }
         return true

@@ -177,7 +177,7 @@ class Tray(wx.adv.TaskBarIcon):
             item = menu.Append(wx.ID_ANY, label)
             menu.Bind(wx.EVT_MENU, lambda _, action=fn: action(), item)
         if self.frame.updater:
-            automatic = menu.AppendCheckItem(wx.ID_ANY, "自动检查更新")
+            automatic = menu.AppendCheckItem(wx.ID_ANY, "自动下载并安装")
             automatic.Check(self.frame.prefs.get("automaticUpdates", True))
             menu.Bind(wx.EVT_MENU, lambda event: self.frame.set_automatic(event.IsChecked()), automatic)
         menu.AppendSeparator()
@@ -290,6 +290,8 @@ class Board(wx.Frame):
         self.action_row = layout.Add(actions, 0, wx.EXPAND | wx.ALL, 10)
         panel.SetSizer(layout)
         self.updater = None
+        self.update_timer = wx.Timer(self)
+        self.Bind(wx.EVT_TIMER, lambda _: self.check_automatic_update(), self.update_timer)
         self.update_error = ""
         self.tray = Tray(self)
         self.Bind(wx.EVT_CLOSE, self.on_close)
@@ -790,8 +792,9 @@ class Board(wx.Frame):
     def start_updater(self):
         try:
             self.updater = updater.installed_updater(
-                lambda: wx.CallAfter(self.quit), lambda: not self.closing and "usage" not in self.jobs,
-                self.prefs.get("automaticUpdates", True))
+                lambda: wx.CallAfter(self.quit), lambda: not self.closing and "usage" not in self.jobs)
+            if self.updater and self.prefs.get("automaticUpdates", True):
+                self.check_automatic_update()
         except (OSError, ValueError, KeyError, AttributeError, TypeError):
             self.update_error = "更新组件无法启动，请重新安装 Windows 安装版。"
 
@@ -807,9 +810,26 @@ class Board(wx.Frame):
                 wx.LaunchDefaultBrowser(updater.RELEASES)
 
     def set_automatic(self, enabled):
-        self.updater.set_automatic(enabled)
         self.prefs["automaticUpdates"] = enabled
         self.save()
+        if enabled:
+            self.check_automatic_update()
+        else:
+            self.update_timer.Stop()
+
+    def check_automatic_update(self):
+        if self.closing or not self.updater or not self.prefs.get("automaticUpdates", True):
+            return
+        self.update_timer.StartOnce(24 * 60 * 60 * 1000)
+
+        def install_if_ready(available):
+            if available and self.prefs.get("automaticUpdates", True):
+                if "usage" in self.jobs or any(isinstance(w, wx.Dialog) and w.IsModal() for w in wx.GetTopLevelWindows()):
+                    self.update_timer.StartOnce(60_000)
+                else:
+                    self.updater.check(install=True)
+
+        self.job("update-feed", self.updater.newer_version_available, install_if_ready)
 
     def on_close(self, event):
         if event.CanVeto() and not self.closing and self.tray.IsIconInstalled():
@@ -827,6 +847,7 @@ class Board(wx.Frame):
         self.save()
         self.tools_timer.Stop()
         self.refresh_timer.Stop()
+        self.update_timer.Stop()
         if self.updater:
             self.updater.close()
             self.updater = None

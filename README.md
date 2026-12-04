@@ -17,7 +17,7 @@ Choose your platform on [GitHub Releases](https://github.com/HuaWorks/agent-dail
 
 Reopen the panel from the menu bar or system tray. Select a tool icon to open or focus the app, or choose **统计** to explore token history. The interface is in Simplified Chinese.
 
-On macOS and the Windows installed edition, choose **检查更新…** in the menu bar or tray to check for updates. To switch from the Windows portable edition, quit it from the tray before installing. Your settings and usage history carry over.
+The macOS and installed Windows editions check for, download, and install updates automatically by default. macOS can finish installing a prepared update when you quit. Windows shows installation progress and reopens the panel. Turn off **自动下载并安装** in the menu bar or tray to opt out, or choose **检查更新…** for a manual check. To switch from the Windows portable edition, quit it from the tray before installing. Your settings and usage history carry over.
 
 ## What it does
 
