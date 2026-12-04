@@ -49,9 +49,13 @@ enum GrokUsage {
                           obj["id"] as? Int == id else { continue }
                     if let error = obj["error"] as? Object {
                         if error["code"] as? Int == -32601 { throw QueryError.message("请更新 Grok CLI 以读取订阅额度") }
-                        let reason = (error["message"] as? String ?? "").lowercased()
+                        let reason = [error["message"], error["data"]].compactMap { $0 as? String }
+                            .joined(separator: " ").lowercased()
+                        if ["error sending request", "connection refused", "connect tunnel failed", "timed out"].contains(where: reason.contains) {
+                            throw QueryError.message("无法连接 Grok 额度服务，请检查网络或代理后刷新")
+                        }
                         if ["auth", "sign in", "login", "credentials", "401"].contains(where: reason.contains) { throw login }
-                        throw QueryError.message("Grok 无法读取此账号的订阅额度")
+                        throw QueryError.message("Grok CLI 查询订阅额度失败，请稍后刷新")
                     }
                     guard let result = obj["result"] as? Object else { throw invalid }
                     return result

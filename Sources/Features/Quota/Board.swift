@@ -149,6 +149,7 @@ private extension Array where Element: Equatable {
         var card = cards[service] ?? CardState()
         guard !card.busy, card.retryAfter ?? .distantPast <= Date() else { return }
         card.busy = true
+        card.error = nil
         cards[service] = card
         Task {
             var result = CardState()

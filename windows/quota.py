@@ -42,6 +42,21 @@ def window(label, used, reset):
     return f"{label}剩余 {100 - used:.0f}%{suffix}"
 
 
+class GrokQueryError(ValueError):
+    pass
+
+
+def grok_rpc_error(error):
+    if error.get("code") == -32601:
+        return "请更新 Grok CLI 以读取订阅额度"
+    reason = " ".join(value.lower() for value in (error.get("message"), error.get("data")) if isinstance(value, str))
+    if any(text in reason for text in ("error sending request", "connection refused", "connect tunnel failed", "timed out")):
+        return "无法连接 Grok 额度服务，请检查网络或代理后刷新"
+    if any(text in reason for text in ("auth", "sign in", "login", "credentials", "401")):
+        return "请先运行 grok login 登录 Grok，再刷新看板"
+    return "Grok CLI 查询订阅额度失败，请稍后刷新"
+
+
 def grok_quota():
     home = Path.home()
     exe = next((str(p) for p in (home / ".grok/bin/grok.exe", home / ".local/bin/grok.exe") if p.is_file()), None)
@@ -60,13 +75,15 @@ def grok_quota():
                     reply = json.loads(line)
                     if reply.get("id") == i:
                         if "error" in reply:
-                            raise ValueError
+                            raise GrokQueryError(grok_rpc_error(reply["error"]))
                         return reply["result"]
-                raise ValueError
+                raise GrokQueryError("Grok CLI 查询中断或超时，请稍后刷新")
             rpc(1, "initialize", {"protocolVersion": 1, "clientCapabilities": {}, "clientInfo": {"name":"DailyTools","version":"1"}})
             cfg = rpc(2, "_x.ai/billing", {})["config"]
             period = cfg.get("currentPeriod") or {}
             return window("订阅额度", cfg.get("creditUsagePercent"), period.get("end") or cfg.get("billingPeriodEnd"))
+        except GrokQueryError as error:
+            return str(error)
         finally:
             timer.cancel()
             proc.kill()
