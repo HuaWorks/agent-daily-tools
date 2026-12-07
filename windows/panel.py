@@ -841,7 +841,7 @@ class Board(wx.Frame):
     def pair_display(self):
         if self.closing:
             return
-        dialog = wx.TextEntryDialog(self, "屏幕没配对过时会直接显示 6 位配对码；配对新电脑时，长按屏幕 2 秒显示配对码。",
+        dialog = wx.TextEntryDialog(self, "屏幕没配对过时会直接显示 6 位配对码；配对新电脑时，在屏幕的设置页点「配对」显示配对码。",
                                     "配对屏幕")
         try:
             if dialog.ShowModal() != wx.ID_OK:

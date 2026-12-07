@@ -337,7 +337,7 @@ private extension Data {
             board.refreshDailyUsage()
             return nil
         }
-        if answer["reason"] as? String == "not_pairing" { return "屏幕不在配对模式。请长按屏幕 2 秒，出现配对码后重试" }
+        if answer["reason"] as? String == "not_pairing" { return "屏幕不在配对模式。请在屏幕的设置页点「配对」，出现配对码后重试" }
         return "配对码不正确，请核对屏幕上的数字"
     }
 

@@ -309,7 +309,7 @@ class DisplaySync:
             link.sent = None
             self.finish_pairing(None)
         elif answer and answer.get("reason") == "not_pairing":
-            self.finish_pairing("屏幕不在配对模式。请长按屏幕 2 秒，出现配对码后重试")
+            self.finish_pairing("屏幕不在配对模式。请在屏幕的设置页点「配对」，出现配对码后重试")
         elif answer:
             self.finish_pairing("配对码不正确，请核对屏幕上的数字")
         else:

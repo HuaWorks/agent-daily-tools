@@ -176,7 +176,7 @@ private final class LauncherPanel: NSPanel {
     @objc private func pairDisplay() {
         let alert = NSAlert()
         alert.messageText = "配对屏幕"
-        alert.informativeText = "屏幕没配对过时会直接显示 6 位配对码；配对新电脑时，长按屏幕 2 秒显示配对码。"
+        alert.informativeText = "屏幕没配对过时会直接显示 6 位配对码；配对新电脑时，在屏幕的设置页点「配对」显示配对码。"
         let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 200, height: 24))
         field.placeholderString = "6 位配对码"
         alert.accessoryView = field
