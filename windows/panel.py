@@ -7,6 +7,7 @@ from pathlib import Path
 import wx
 import wx.adv
 
+import display_sync
 import launcher
 import provider_keys
 import quota
@@ -176,6 +177,15 @@ class Tray(wx.adv.TaskBarIcon):
         for label, fn in (("显示面板", self.frame.restore), ("用量统计", self.frame.statistics), ("检查更新…", self.frame.check_update)):
             item = menu.Append(wx.ID_ANY, label)
             menu.Bind(wx.EVT_MENU, lambda _, action=fn: action(), item)
+        display = wx.Menu()
+        display.Append(wx.ID_ANY, self.frame.display.status_text()).Enable(False)
+        display.AppendSeparator()
+        sync = display.AppendCheckItem(wx.ID_ANY, "同步到屏幕")
+        sync.Check(self.frame.display.enabled)
+        menu.Bind(wx.EVT_MENU, lambda event: self.frame.toggle_display(event.IsChecked()), sync)
+        pair = display.Append(wx.ID_ANY, "配对屏幕…")
+        menu.Bind(wx.EVT_MENU, lambda _: self.frame.pair_display(), pair)
+        menu.AppendSubMenu(display, "屏幕同步")
         if self.frame.updater:
             automatic = menu.AppendCheckItem(wx.ID_ANY, "自动下载并安装")
             automatic.Check(self.frame.prefs.get("automaticUpdates", True))
@@ -228,6 +238,14 @@ class Board(wx.Frame):
         self.running_tools = {}
         self.tools = {}
         self.offline = offline
+        # Desk display sync over Bluetooth (same protocol as the macOS app).
+        self.display = display_sync.DisplaySync(
+            on_change=lambda: None,  # the tray menu reads the status each time it opens
+            load_key=lambda: provider_keys.load_target(display_sync.KEY_TARGET),
+            save_key=lambda key: provider_keys.save_target(display_sync.KEY_TARGET, "display", key),
+            on_open=lambda name: wx.CallAfter(self.open_from_display, name))
+        if not offline and self.prefs.get("displaySync"):
+            self.display.set_enabled(True)
         self.SetIcon(wx.ArtProvider.GetIcon(wx.ART_REPORT_VIEW, wx.ART_FRAME_ICON, (32, 32)))
         panel = self.panel = wx.Panel(self)
         layout = wx.BoxSizer(wx.VERTICAL)
@@ -305,6 +323,10 @@ class Board(wx.Frame):
         self.tools_timer = wx.Timer(self)
         self.Bind(wx.EVT_TIMER, lambda _: self.tool_state(), self.tools_timer)
         self.tools_timer.Start(3500)
+        # While syncing to the display, keep today's tokens fresh (the panel itself refreshes every 5 minutes).
+        self.display_timer = wx.Timer(self)
+        self.Bind(wx.EVT_TIMER, lambda _: self.display.enabled and self.refresh_usage(), self.display_timer)
+        self.display_timer.Start(60_000)
         self.set_layout_mode()
         area = wx.Display(0).GetClientArea()
         x, y = self.prefs.get("position", [area.GetRight() - self.GetSize().width - 16, area.y + 20])
@@ -430,6 +452,7 @@ class Board(wx.Frame):
     def set_shortcuts(self, order):
         self.shortcuts = order
         self.layout_shortcuts()
+        self.push_display()
         self.render()
         self.ensure_visible_position()
         self.save()
@@ -710,8 +733,16 @@ class Board(wx.Frame):
             wx.MessageBox("无法打开程序，请右键按钮重新选择可执行文件。", TITLE, parent=self)
 
     def tool_state(self):
-        self.running_tools = launcher.windows(self.paths)
+        running = launcher.windows(self.paths)
+        changed = running.keys() != self.running_tools.keys()
+        self.running_tools = running
         self.paint_tool_states()
+        if changed:
+            self.push_display()
+
+    def open_from_display(self, name):
+        if name in self.shortcuts:
+            self.activate(name)
 
     def paint_tool_states(self):
         for name, control in self.tools.items():
@@ -751,6 +782,7 @@ class Board(wx.Frame):
                 if name in self.order:
                     self.query(name)
             self.render()
+            self.push_display()
         if not self.offline:
             self.job(name, lambda: quota.query(name), done)
 
@@ -761,6 +793,7 @@ class Board(wx.Frame):
             self.status.SetLabel("部分日志未同步" if errors else "")
             self.status.SetToolTip("、".join(errors))
             self.render()
+            self.push_display()
             if self.stats:
                 self.stats.report = self.report
                 self.stats.render()
@@ -776,6 +809,43 @@ class Board(wx.Frame):
         self.refresh_usage()
         for name in self.order:
             self.query(name)
+
+    def push_display(self):
+        if self.display.enabled:
+            self.display.update(display_sync.snapshot(self.report, self.quotas, self.order,
+                                                      self.shortcuts, self.running_tools))
+
+    def toggle_display(self, enabled):
+        if enabled and not self.display.paired():
+            self.pair_display()
+            return
+        self.display.set_enabled(enabled)
+        self.prefs["displaySync"] = enabled
+        self.save()
+        if enabled:
+            self.refresh_usage()
+            self.push_display()
+
+    def pair_display(self):
+        dialog = wx.TextEntryDialog(self, "屏幕没配对过时会直接显示 6 位配对码；配对新电脑时，长按屏幕 2 秒显示配对码。",
+                                    "配对屏幕")
+        try:
+            if dialog.ShowModal() != wx.ID_OK:
+                return
+            code = dialog.GetValue()
+        finally:
+            dialog.Destroy()
+
+        def finished(failure):
+            if self.closing:
+                return
+            if failure is None:
+                self.prefs["displaySync"] = True
+                self.save()
+                self.push_display()
+            wx.MessageBox(failure or "配对成功，已开始同步到屏幕", TITLE,
+                          wx.OK | (wx.ICON_WARNING if failure else wx.ICON_INFORMATION), self)
+        self.display.pair(code, lambda failure: wx.CallAfter(finished, failure))
 
     def statistics(self):
         if not self.stats:
@@ -846,6 +916,8 @@ class Board(wx.Frame):
         self.cancel_reorder()
         self.save()
         self.tools_timer.Stop()
+        self.display_timer.Stop()
+        self.display.close()
         self.refresh_timer.Stop()
         self.update_timer.Stop()
         if self.updater:
@@ -870,6 +942,7 @@ def main(smoke=False):
         menu = frame.tray.CreatePopupMenu()
         try:
             assert any(item.GetItemLabelText() == "检查更新…" for item in menu.GetMenuItems())
+            assert any(item.GetItemLabelText() == "屏幕同步" and item.GetSubMenu() for item in menu.GetMenuItems())
         finally:
             menu.Destroy()
         frame.tool_state()

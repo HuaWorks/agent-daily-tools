@@ -25,6 +25,9 @@ private final class LauncherPanel: NSPanel {
     var timer: Timer?
     var showing: NSMenuItem!
     var pin: NSMenuItem!
+    lazy var display = DisplaySync(board: board)
+    private var displayStatusItems: [NSMenuItem] = []
+    private var displaySubscription: AnyCancellable?
 #if canImport(Sparkle)
     private lazy var updater = SPUStandardUpdaterController(
         startingUpdater: true, updaterDelegate: nil, userDriverDelegate: nil
@@ -60,6 +63,8 @@ private final class LauncherPanel: NSPanel {
         panel.level = board.floating ? .floating : .normal
         host = NSHostingView(rootView: DailyToolsPanel(
             board: board,
+            display: display,
+            pairDisplay: { [weak self] in self?.pairDisplay() },
             showStatistics: { [weak self] in self?.showStatistics() },
             closePanel: { [weak self] in self?.hidePanel() }
         ))
@@ -79,6 +84,7 @@ private final class LauncherPanel: NSPanel {
         }
         menu.addItem(withTitle: "用量统计…", action: #selector(showStatistics), keyEquivalent: "")
         menu.addItem(withTitle: "立即刷新", action: #selector(refresh), keyEquivalent: "r")
+        menu.addItem(displayMenu())
 #if canImport(Sparkle)
         menu.addItem(.separator())
         addUpdateCommands(to: menu)
@@ -94,6 +100,7 @@ private final class LauncherPanel: NSPanel {
         NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(refresh), name: NSWorkspace.didWakeNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(dayChanged), name: .NSCalendarDayChanged, object: nil)
         board.refresh()
+        _ = display
     }
     private func installMainMenu() {
         let main = NSMenu()
@@ -105,6 +112,7 @@ private final class LauncherPanel: NSPanel {
         command(application, "关于 " + DailyToolsApp.name, #selector(showAbout))
         application.addItem(.separator())
         command(application, "设置…", #selector(showSettings), key: ",")
+        application.addItem(displayMenu())
 #if canImport(Sparkle)
         addUpdateCommands(to: application)
 #endif
@@ -130,6 +138,57 @@ private final class LauncherPanel: NSPanel {
         command(windows, "关闭窗口", #selector(closeCurrentWindow), key: "w")
         NSApp.mainMenu = main
         NSApp.windowsMenu = windows
+    }
+
+    /// "屏幕同步" submenu: mirror quotas and today's tokens to the ESP32 desk display.
+    private func displayMenu() -> NSMenuItem {
+        let submenu = NSMenu()
+        let status = submenu.addItem(withTitle: display.statusText, action: nil, keyEquivalent: "")
+        status.isEnabled = false
+        displayStatusItems.append(status)
+        submenu.addItem(.separator())
+        submenu.addItem(withTitle: "同步到屏幕", action: #selector(toggleDisplaySync), keyEquivalent: "").target = self
+        submenu.addItem(withTitle: "配对屏幕…", action: #selector(pairDisplay), keyEquivalent: "").target = self
+        if displaySubscription == nil {
+            displaySubscription = display.objectWillChange.receive(on: DispatchQueue.main).sink { [weak self] _ in
+                guard let self else { return }
+                for item in self.displayStatusItems { item.title = self.display.statusText }
+            }
+        }
+        let item = NSMenuItem(title: "屏幕同步", action: nil, keyEquivalent: "")
+        item.submenu = submenu
+        return item
+    }
+
+    @objc private func toggleDisplaySync() {
+        if !display.enabled && !display.paired {
+            pairDisplay()
+        } else {
+            display.enabled.toggle()
+        }
+    }
+
+    @objc private func pairDisplay() {
+        let alert = NSAlert()
+        alert.messageText = "配对屏幕"
+        alert.informativeText = "屏幕没配对过时会直接显示 6 位配对码；配对新电脑时，长按屏幕 2 秒显示配对码。"
+        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 200, height: 24))
+        field.placeholderString = "6 位配对码"
+        alert.accessoryView = field
+        alert.addButton(withTitle: "配对")
+        alert.addButton(withTitle: "取消")
+        alert.window.initialFirstResponder = field
+        NSApp.activate(ignoringOtherApps: true)
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        let code = field.stringValue
+        Task {
+            let failure = await display.pair(code: code)
+            let notice = NSAlert()
+            notice.messageText = failure ?? "配对成功，已开始同步到屏幕"
+            if failure != nil { notice.alertStyle = .warning }
+            NSApp.activate(ignoringOtherApps: true)
+            notice.runModal()
+        }
     }
 
     @objc private func showAbout() {
@@ -190,6 +249,7 @@ private final class LauncherPanel: NSPanel {
             return updater.updater.automaticallyChecksForUpdates && updater.updater.allowsAutomaticUpdates
         }
 #endif
+        if item.action == #selector(toggleDisplaySync) { item.state = display.enabled ? .on : .off }
         if item.action == #selector(moveToBuiltInDisplay) { return builtInDisplay != nil }
         if item.action == #selector(closeCurrentWindow) { return NSApp.keyWindow != nil }
         return true
@@ -266,6 +326,32 @@ if CommandLine.arguments.contains("--usage-today") {
         print((error as? QueryError)?.text ?? "用量读取失败")
         exit(1)
     }
+} else if let mode = CommandLine.arguments.first(where: { $0 == "--display-pair" || $0 == "--display-push" }) {
+    // Command-line checks for the desk display: --display-pair <code>, --display-push.
+    // Uses a separate preferences domain so it never changes the panel's own sync switch.
+    Task { @MainActor in
+        let board = Board()
+        let display = DisplaySync(board: board, defaults: UserDefaults(suiteName: "local.dailytools.display-check")!)
+        if mode == "--display-pair" {
+            let code = CommandLine.arguments.drop { $0 != mode }.dropFirst().first ?? ""
+            let failure = await display.pair(code: code)
+            print(failure ?? "配对成功")
+            exit(failure == nil ? 0 : 1)
+        }
+        guard display.paired else { print("尚未配对屏幕"); exit(1) }
+        board.refresh()
+        display.enabled = true
+        for _ in 0..<60 where display.lastSync == nil || board.cards.values.contains(where: \.busy) {
+            try? await Task.sleep(nanoseconds: 500_000_000)
+            display.push()
+        }
+        if let body = try? JSONSerialization.data(withJSONObject: display.snapshot(), options: [.prettyPrinted, .sortedKeys]) {
+            print(String(decoding: body, as: UTF8.self))
+        }
+        print(display.statusText)
+        exit(display.lastSync == nil ? 1 : 0)
+    }
+    dispatchMain()
 } else if CommandLine.arguments.contains("--check") {
     Task {
         var failures = 0

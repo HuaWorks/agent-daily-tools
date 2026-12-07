@@ -25,6 +25,7 @@ The macOS and installed Windows editions check for, download, and install update
 - **Check quotas and balances.** See Codex and Claude usage limits, Grok usage, Antigravity model quotas, DeepSeek balances, and Xiaomi MiMo Token Plan credits. Add, remove, and reorder service cards.
 - **See today's local token usage.** View totals by model, including cached reads where the logs provide them. Supported local sources include Codex, Claude Code, DeepSeek Harness, Grok CLI, MiMo Code, and OpenCode.
 - **Explore usage history.** Open the statistics window to see daily tokens over the last 7 days, 30 days, or all time. Filter by service or click a day for model totals. History is stored locally in SQLite, starting with available records from the past 30 days.
+- **Mirror to a desk display.** Pair an ESP32 desk display over Bluetooth LE from **屏幕同步** in the menu bar or tray menu. The display has two pages: your shortcut tools with their state (tap one to open or switch to it on the computer), and the quota cards in your panel order with today's tokens. Quotas refresh every minute; tool state is pushed as soon as it changes, and the display lights up when a tool needs your reply. Pairing uses the 6-digit code on the display; both sides accept only messages signed with the key from that pairing.
 - **Keep the panel where you need it.** Drag the floating panel into place. Reopen it from the macOS menu bar or the Windows system tray.
 
 ## Service setup

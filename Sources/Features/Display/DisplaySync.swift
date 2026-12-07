@@ -1,0 +1,482 @@
+import Foundation
+import Combine
+import CoreBluetooth
+import CryptoKit
+import Security
+import SwiftUI
+import AppKit
+
+/// Mirrors quotas, today's tokens and the shortcut tools' state to an ESP32 desk display over Bluetooth LE.
+///
+/// The display advertises one GATT service. Messages are single-line JSON written to RX
+/// (split by MTU) and answered on TX notifications:
+///   {"cmd":"pair","code":"123456"}                      -> {"pair":"ok","key":"<hex>"}
+///   {"cmd":"snap","seq":N,"body":"<snapshot>","sig":"<hex>"} -> {"ok":N} | {"err":"auth"}
+/// sig = HMAC-SHA256(key, "\(seq)\n\(body)"), seq is a millisecond timestamp and must increase.
+/// Tapping a tool on the display sends an unsolicited TX line:
+///   {"open":"Codex","nonce":N,"n":K,"sig":"<hex>"}, sig = HMAC-SHA256(key, "open\nN\nK\nCodex")
+/// where N is one of our recent snap seqs and K a counter, so a recorded tap cannot be replayed.
+/// The same protocol is implemented in windows/display_sync.py.
+enum DisplayLink {
+    static let service = CBUUID(string: "6E1F0001-5A8C-4D3A-9B1E-3C7A2F9D4B10")
+    static let rx = CBUUID(string: "6E1F0002-5A8C-4D3A-9B1E-3C7A2F9D4B10")
+    static let tx = CBUUID(string: "6E1F0003-5A8C-4D3A-9B1E-3C7A2F9D4B10")
+
+    /// The display only has Latin fonts, so window labels are mapped to short English names.
+    static func asciiLabel(_ label: String) -> String {
+        var text = label
+        for (zh, en) in [("5 小时", "5h"), ("每周", "Week"), ("每天", "Day"), ("每月", "Month"),
+                         ("主额度", "Main"), ("次额度", "2nd")] {
+            text = text.replacingOccurrences(of: zh, with: en)
+        }
+        text = String(text.unicodeScalars.map { $0.isASCII && $0.value >= 0x20 ? Character($0) : " " })
+        text = text.split(separator: " ").joined(separator: " ").trimmingCharacters(in: CharacterSet(charactersIn: " ·"))
+        if text.isEmpty { return "Quota" }
+        return text.count > 6 ? String(text.split(separator: " ").last ?? "Quota") : text
+    }
+
+    static func balanceNote(_ total: String) -> String {
+        "Balance " + total.replacingOccurrences(of: "US$", with: "USD ").replacingOccurrences(of: "¥", with: "CNY ")
+    }
+
+    static func signature(key: Data, seq: Int64, body: String) -> String {
+        let code = HMAC<SHA256>.authenticationCode(for: Data("\(seq)\n\(body)".utf8), using: SymmetricKey(data: key))
+        return code.map { String(format: "%02x", $0) }.joined()
+    }
+
+    /// Checks the signature of an "open" request from the display.
+    static func openIsSigned(key: Data, nonce: Int64, counter: Int64, name: String, sig: String) -> Bool {
+        guard let mac = Data(hex: sig) else { return false }
+        return HMAC<SHA256>.isValidAuthenticationCode(mac, authenticating: Data("open\n\(nonce)\n\(counter)\n\(name)".utf8),
+                                                      using: SymmetricKey(data: key))
+    }
+
+    static func line(_ object: Any) -> Data? {
+        guard var data = try? JSONSerialization.data(withJSONObject: object) else { return nil }
+        data.append(0x0A)
+        return data
+    }
+}
+
+extension ToolActivity {
+    /// State names in the display's snapshot (see main/snapshot.hpp in the firmware).
+    var wireName: String {
+        switch self {
+        case .closed: return "closed"
+        case .running: return "running"
+        case .processing: return "processing"
+        case .waiting: return "waiting"
+        }
+    }
+}
+
+/// Pairing key storage in the login keychain, next to the provider API keys.
+enum DisplayKey {
+    private static let item: [String: Any] = [
+        kSecClass as String: kSecClassGenericPassword,
+        kSecAttrService as String: "local.dailytools.quotaboard.display",
+        kSecAttrAccount as String: "pairing-key",
+    ]
+
+    static func load() -> Data? {
+        var query = item
+        query[kSecReturnData as String] = true
+        var result: CFTypeRef?
+        guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess, let data = result as? Data,
+              let hex = String(data: data, encoding: .utf8) else { return nil }
+        return Data(hex: hex)
+    }
+
+    static func save(_ hex: String) -> Bool {
+        let value = [kSecValueData as String: Data(hex.utf8)]
+        var status = SecItemUpdate(item as CFDictionary, value as CFDictionary)
+        if status == errSecItemNotFound {
+            var entry = item
+            entry[kSecValueData as String] = Data(hex.utf8)
+            entry[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+            status = SecItemAdd(entry as CFDictionary, nil)
+        }
+        return status == errSecSuccess
+    }
+}
+
+private extension Data {
+    init?(hex: String) {
+        guard hex.count % 2 == 0 else { return nil }
+        var bytes = [UInt8]()
+        var index = hex.startIndex
+        while index < hex.endIndex {
+            let next = hex.index(index, offsetBy: 2)
+            guard let byte = UInt8(hex[index..<next], radix: 16) else { return nil }
+            bytes.append(byte)
+            index = next
+        }
+        self.init(bytes)
+    }
+}
+
+@MainActor final class DisplaySync: NSObject, ObservableObject {
+    enum Status: Equatable {
+        case off, bluetoothOff, unauthorized, searching, connected, rejected
+    }
+
+    @Published private(set) var status: Status = .off
+    @Published private(set) var lastSync: Date?
+    @Published var enabled: Bool {
+        didSet {
+            defaults.set(enabled, forKey: "displaySyncEnabled")
+            if enabled { board.refreshDailyUsage() }
+            updateConnection()
+        }
+    }
+    var paired: Bool { DisplayKey.load() != nil }
+
+    private let board: Board
+    private let defaults: UserDefaults
+    private var central: CBCentralManager?
+    private var peripheral: CBPeripheral?
+    private var rx: CBCharacteristic?
+    private var inbox = Data()
+    private var reply: CheckedContinuation<[String: Any]?, Never>?
+    private var busy = false
+    private var pairing = false
+    private var subscriptions: Set<AnyCancellable> = []
+    private var timer: Timer?
+    private var appTimer: Timer?
+    private let activity = LocalSessionActivity()
+    private var appStates: [Tool: ToolActivity] = [:]
+    private var pendingPush = false
+    private var recentSeqs: [Int64] = []          // nonces the display may use for "open" requests
+    private var usedOpens: Set<String> = []       // "nonce:counter" already acted on
+
+    init(board: Board, defaults: UserDefaults = .standard) {
+        self.board = board
+        self.defaults = defaults
+        enabled = defaults.bool(forKey: "displaySyncEnabled")
+        super.init()
+        // Push whenever the panel's data changes; coalesce bursts from several cards refreshing at once.
+        board.$cards.map { _ in () }.merge(with: board.$usageReport.map { _ in () }, board.$shortcuts.map { _ in () })
+            .debounce(for: .seconds(1), scheduler: RunLoop.main)
+            .sink { [weak self] in self?.push() }
+            .store(in: &subscriptions)
+        // While syncing, keep today's tokens fresh and send a heartbeat so the display does not show Offline.
+        timer = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, self.enabled else { return }
+                self.board.refreshDailyUsage()
+                self.push()
+            }
+        }
+        // The tools' state (running / working / waiting for a reply) changes quickly: check every 3 s
+        // and push right away when it changes, so the display can alert when a tool needs a reply.
+        appTimer = Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.refreshAppStates() }
+        }
+        updateConnection()
+    }
+
+    private var checkingApps = false
+
+    private func refreshAppStates() {
+        guard enabled, status == .connected, !checkingApps else { return }
+        checkingApps = true
+        var launched: [Tool: Date] = [:]
+        for tool in board.shortcuts {
+            if let app = NSRunningApplication.runningApplications(withBundleIdentifier: tool.bundleID)
+                .first(where: { !$0.isTerminated }) {
+                launched[tool] = app.launchDate ?? .distantPast
+            }
+        }
+        Task {
+            let states = await activity.snapshot(launched: launched)
+            checkingApps = false
+            let shown = states.filter { board.shortcuts.contains($0.key) }
+            if shown != appStates {
+                appStates = shown
+                push()
+            }
+        }
+    }
+
+    var statusText: String {
+        switch status {
+        case .off: return "未开启"
+        case .bluetoothOff: return "蓝牙已关闭"
+        case .unauthorized: return "没有蓝牙权限，请在系统设置 › 隐私与安全性 › 蓝牙中允许"
+        case .searching: return "正在寻找屏幕…"
+        case .rejected: return "配对已失效，请重新配对屏幕"
+        case .connected:
+            guard paired else { return "已连接，尚未配对" }
+            return "已连接" + (lastSync.map { " · " + $0.formatted(date: .omitted, time: .shortened) + " 已同步" } ?? "")
+        }
+    }
+
+    // MARK: Pairing
+
+    /// Pairs with the display showing `code`. Returns nil on success, otherwise a message for the user.
+    func pair(code: String) async -> String? {
+        let code = code.filter(\.isNumber)
+        guard code.count == 6 else { return "请输入屏幕上的 6 位数字配对码" }
+        pairing = true
+        defer { pairing = false; updateConnection() }
+        updateConnection()
+        // Wait up to 15 s for the display to be found and connected.
+        var waited = 0
+        while rx == nil || !(status == .connected || status == .rejected), waited < 30 {
+            if status == .bluetoothOff { return "蓝牙已关闭，请先打开蓝牙" }
+            if status == .unauthorized { return "没有蓝牙权限，请在系统设置 › 隐私与安全性 › 蓝牙中允许" }
+            try? await Task.sleep(nanoseconds: 500_000_000)
+            waited += 1
+        }
+        guard rx != nil else { return "没有找到屏幕。请确认屏幕通电、在电脑旁边，并且正显示配对码" }
+        guard let answer = await request(["cmd": "pair", "code": code]) else { return "屏幕没有响应，请重试" }
+        if answer["pair"] as? String == "ok", let key = answer["key"] as? String, Data(hex: key)?.count == 32 {
+            guard DisplayKey.save(key) else { return "无法把配对密钥保存到钥匙串" }
+            status = .connected
+            enabled = true
+            push()
+            return nil
+        }
+        if answer["reason"] as? String == "not_pairing" { return "屏幕不在配对模式。请长按屏幕 2 秒，出现配对码后重试" }
+        return "配对码不正确，请核对屏幕上的数字"
+    }
+
+    // MARK: Sending
+
+    func push() {
+        guard enabled, status == .connected else { return }
+        guard !busy else { pendingPush = true; return }  // Sent once the current request finishes.
+        guard let key = DisplayKey.load(),
+              let body = try? JSONSerialization.data(withJSONObject: snapshot()),
+              let text = String(data: body, encoding: .utf8) else { return }
+        let seq = Int64(Date().timeIntervalSince1970 * 1000)
+        let message: [String: Any] = ["cmd": "snap", "seq": seq, "body": text,
+                                      "sig": DisplayLink.signature(key: key, seq: seq, body: text)]
+        rememberSeq(seq)
+        Task {
+            let answer = await request(message)
+            if answer?["err"] as? String == "auth" { status = .rejected }
+            else if answer?["ok"] != nil { lastSync = Date() }
+            if pendingPush {
+                pendingPush = false
+                push()
+            }
+        }
+    }
+
+    private func rememberSeq(_ seq: Int64) {
+        recentSeqs.append(seq)
+        if recentSeqs.count > 10 {
+            let dropped = recentSeqs.removeFirst()
+            usedOpens = usedOpens.filter { !$0.hasPrefix("\(dropped):") }
+        }
+    }
+
+    /// The display asks to open or switch to one of the shortcut tools.
+    private func handleOpen(_ request: [String: Any]) {
+        guard let name = request["open"] as? String, let tool = Tool(rawValue: name),
+              let nonce = (request["nonce"] as? NSNumber)?.int64Value,
+              let counter = (request["n"] as? NSNumber)?.int64Value,
+              let sig = request["sig"] as? String, let key = DisplayKey.load(),
+              recentSeqs.contains(nonce), !usedOpens.contains("\(nonce):\(counter)"),
+              DisplayLink.openIsSigned(key: key, nonce: nonce, counter: counter, name: name, sig: sig) else { return }
+        usedOpens.insert("\(nonce):\(counter)")
+        Task { try? await tool.bringForward() }
+    }
+
+    /// The display's data model: see main/snapshot.hpp in the firmware.
+    func snapshot() -> [String: Any] {
+        let clock = DateFormatter()
+        clock.dateFormat = "HH:mm"
+        var result: [String: Any] = ["v": 1, "updated": clock.string(from: Date())]
+        if let report = board.usageReport {
+            let today = report.todayUsage(for: nil)
+            let services = (report.days[report.today] ?? [:])
+                .filter { $0.key != "all" && $0.value.total > 0 }
+                .sorted { $0.value.total > $1.value.total }
+                .map { ["name": $0.key, "total": $0.value.total] as [String: Any] }
+            result["tokens"] = ["total": today.total, "cache": today.cacheRead, "services": services]
+        }
+        let quotas: [[String: Any]] = board.layout.compactMap { service in
+            guard let card = board.cards[service], card.quota != nil || card.error != nil else { return nil }
+            let windows = (card.quota?.windows ?? []).map {
+                ["label": DisplayLink.asciiLabel($0.label), "remain": ($0.remaining * 10).rounded() / 10] as [String: Any]
+            }
+            let note = card.quota?.balances.first.map { DisplayLink.balanceNote($0.total) } ?? ""
+            return ["name": service.rawValue, "ok": !windows.isEmpty || !note.isEmpty, "windows": windows, "note": note]
+        }
+        if !quotas.isEmpty { result["quotas"] = quotas }
+        result["apps"] = board.shortcuts.map {
+            ["name": $0.rawValue, "icon": $0.iconName, "state": (appStates[$0] ?? .closed).wireName]
+        }
+        return result
+    }
+
+    private func request(_ message: [String: Any]) async -> [String: Any]? {
+        guard !busy, let peripheral, let rx, var data = DisplayLink.line(message) else { return nil }
+        busy = true
+        defer { busy = false }
+        inbox.removeAll()
+        let chunk = max(20, peripheral.maximumWriteValueLength(for: .withoutResponse))
+        while !data.isEmpty {
+            peripheral.writeValue(data.prefix(chunk), for: rx, type: .withResponse)
+            data.removeFirst(min(chunk, data.count))
+        }
+        let timeout = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 10_000_000_000)
+            self?.answer(nil)
+        }
+        defer { timeout.cancel() }
+        return await withCheckedContinuation { reply = $0 }
+    }
+
+    private func answer(_ value: [String: Any]?) {
+        reply?.resume(returning: value)
+        reply = nil
+    }
+
+    // MARK: Connection
+
+    private var wantsConnection: Bool { enabled || pairing }
+
+    private func updateConnection() {
+        guard wantsConnection else {
+            if let central, let peripheral { central.cancelPeripheralConnection(peripheral) }
+            central?.stopScan()
+            status = .off
+            return
+        }
+        guard let central else {
+            central = CBCentralManager(delegate: self, queue: nil)  // Asks for Bluetooth permission on first use.
+            return
+        }
+        guard central.state == .poweredOn else { return }
+        if peripheral == nil, !central.isScanning {
+            status = .searching
+            central.scanForPeripherals(withServices: [DisplayLink.service])
+        }
+    }
+
+    private func reset() {
+        peripheral = nil
+        rx = nil
+        inbox.removeAll()
+        answer(nil)
+        if status != .rejected || !wantsConnection { status = wantsConnection ? .searching : .off }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in self?.updateConnection() }
+    }
+
+    private func received(_ data: Data) {
+        inbox.append(data)
+        while let end = inbox.firstIndex(of: 0x0A) {
+            let line = inbox[inbox.startIndex..<end]
+            inbox.removeSubrange(inbox.startIndex...end)
+            guard let object = try? JSONSerialization.jsonObject(with: line) as? [String: Any] else { continue }
+            // Taps on the display arrive unsolicited; everything else answers our last request.
+            if object["open"] != nil { handleOpen(object) } else { answer(object) }
+        }
+    }
+}
+
+extension DisplaySync: CBCentralManagerDelegate, CBPeripheralDelegate {
+    nonisolated func centralManagerDidUpdateState(_ central: CBCentralManager) {
+        MainActor.assumeIsolated {
+            switch central.state {
+            case .poweredOn: updateConnection()
+            case .unauthorized: status = .unauthorized
+            default:
+                if wantsConnection { status = .bluetoothOff }
+                peripheral = nil
+                rx = nil
+            }
+        }
+    }
+
+    nonisolated func centralManager(_ central: CBCentralManager, didDiscover peripheral: CBPeripheral,
+                                    advertisementData: [String: Any], rssi RSSI: NSNumber) {
+        MainActor.assumeIsolated {
+            guard self.peripheral == nil else { return }
+            central.stopScan()
+            self.peripheral = peripheral
+            peripheral.delegate = self
+            central.connect(peripheral)
+        }
+    }
+
+    nonisolated func centralManager(_ central: CBCentralManager, didConnect peripheral: CBPeripheral) {
+        peripheral.discoverServices([DisplayLink.service])
+    }
+
+    nonisolated func centralManager(_ central: CBCentralManager, didFailToConnect peripheral: CBPeripheral, error: Error?) {
+        MainActor.assumeIsolated { reset() }
+    }
+
+    nonisolated func centralManager(_ central: CBCentralManager, didDisconnectPeripheral peripheral: CBPeripheral,
+                                    error: Error?) {
+        MainActor.assumeIsolated { reset() }
+    }
+
+    nonisolated func peripheral(_ peripheral: CBPeripheral, didDiscoverServices error: Error?) {
+        guard let service = peripheral.services?.first(where: { $0.uuid == DisplayLink.service }) else { return }
+        peripheral.discoverCharacteristics([DisplayLink.rx, DisplayLink.tx], for: service)
+    }
+
+    nonisolated func peripheral(_ peripheral: CBPeripheral, didDiscoverCharacteristicsFor service: CBService, error: Error?) {
+        MainActor.assumeIsolated {
+            let characteristics = service.characteristics ?? []
+            guard let rx = characteristics.first(where: { $0.uuid == DisplayLink.rx }),
+                  let tx = characteristics.first(where: { $0.uuid == DisplayLink.tx }) else { return }
+            self.rx = rx
+            peripheral.setNotifyValue(true, for: tx)
+        }
+    }
+
+    nonisolated func peripheral(_ peripheral: CBPeripheral, didUpdateNotificationStateFor characteristic: CBCharacteristic,
+                                error: Error?) {
+        MainActor.assumeIsolated {
+            guard error == nil, characteristic.isNotifying else { return }
+            status = .connected
+            push()
+            refreshAppStates()
+        }
+    }
+
+    nonisolated func peripheral(_ peripheral: CBPeripheral, didUpdateValueFor characteristic: CBCharacteristic, error: Error?) {
+        guard let value = characteristic.value else { return }
+        MainActor.assumeIsolated { received(value) }
+    }
+}
+
+/// Panel header button: sync status, on/off switch and pairing.
+struct DisplayMenu: View {
+    @ObservedObject var display: DisplaySync
+    let pair: () -> Void
+
+    var body: some View {
+        Menu {
+            Text(display.statusText)
+            Divider()
+            Toggle("同步到屏幕", isOn: Binding(
+                get: { display.enabled },
+                set: { on in
+                    if on && !display.paired { pair() } else { display.enabled = on }
+                }))
+            Button("配对屏幕…", action: pair)
+        } label: {
+            Image(systemName: "display").frame(width: 24, height: 24).foregroundStyle(tint)
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .help("屏幕同步：" + display.statusText)
+        .accessibilityLabel("屏幕同步")
+    }
+
+    private var tint: Color {
+        switch display.status {
+        case .connected where display.paired: return .green
+        case .rejected, .unauthorized: return .orange
+        default: return .primary
+        }
+    }
+}

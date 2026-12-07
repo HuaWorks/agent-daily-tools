@@ -14,5 +14,6 @@
     <key>UTTypeDescription</key><string>Agent Daily Tools service card</string>
     <key>UTTypeConformsTo</key><array><string>public.data</string></array>
 </dict></array>
+<key>NSBluetoothAlwaysUsageDescription</key><string>通过蓝牙把额度和今日 Token 同步到桌面屏幕。</string>
 <key>LSMinimumSystemVersion</key><string>13.0</string>
 </dict></plist>

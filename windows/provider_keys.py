@@ -21,11 +21,16 @@ def target(name):
 
 
 def load(name):
+    return load_target(target(name))
+
+
+def load_target(name):
+    """Read a generic credential for the current user; None when it does not exist."""
     api = ctypes.WinDLL("advapi32", use_last_error=True)
     entry = ctypes.POINTER(Credential)()
     api.CredReadW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, ctypes.POINTER(type(entry))]
     api.CredFree.argtypes = [ctypes.c_void_p]
-    if not api.CredReadW(target(name), 1, 0, ctypes.byref(entry)):
+    if not api.CredReadW(name, 1, 0, ctypes.byref(entry)):
         error = ctypes.get_last_error()
         if error == 1168:  # ERROR_NOT_FOUND
             return None
@@ -40,11 +45,17 @@ def save(name, key):
     data = key.encode("utf-8")
     if not data or len(data) > 2560 or any(c.isspace() for c in key) or (name == "MiMo" and not key.startswith("tp-")):
         raise ValueError("请输入有效的官方 API Key")
+    save_target(target(name), name, key)
+
+
+def save_target(name, user, value):
+    """Write a generic credential for the current user."""
+    data = value.encode("utf-8")
     entry = Credential()
     entry.Type = 1  # CRED_TYPE_GENERIC
     entry.Persist = 2  # CRED_PERSIST_LOCAL_MACHINE, scoped to the current user
-    entry.TargetName = target(name)
-    entry.UserName = name
+    entry.TargetName = name
+    entry.UserName = user
     entry.CredentialBlobSize = len(data)
     entry.CredentialBlob = (ctypes.c_ubyte * len(data)).from_buffer_copy(data)
     api = ctypes.WinDLL("advapi32", use_last_error=True)

@@ -2,6 +2,8 @@ import SwiftUI
 
 struct DailyToolsPanel: View {
     @ObservedObject var board: Board
+    let display: DisplaySync
+    let pairDisplay: () -> Void
     let showStatistics: () -> Void
     let closePanel: () -> Void
 
@@ -45,6 +47,7 @@ struct DailyToolsPanel: View {
             if !board.layout.isEmpty && board.layout.count < Service.allCases.count {
                 AddServiceMenu(board: board)
             }
+            DisplayMenu(display: display, pair: pairDisplay)
             Button(action: showStatistics) {
                 Image(systemName: "chart.bar").frame(width: 24, height: 24).contentShape(Rectangle())
             }.buttonStyle(.plain).help("用量统计").accessibilityLabel("用量统计")
