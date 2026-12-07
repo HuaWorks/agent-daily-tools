@@ -110,16 +110,29 @@ enum DisplayKey {
         return .found(key)
     }
 
-    static func save(_ hex: String) -> Bool {
+    // Keep writes in the same file-based keychain as existing pairing items.
+    // kSecAttrAccessible is an attribute of the data protection keychain.
+    static func save(_ hex: String) -> OSStatus {
         let value = [kSecValueData as String: Data(hex.utf8)]
-        var status = SecItemUpdate(item as CFDictionary, value as CFDictionary)
-        if status == errSecItemNotFound {
-            var entry = item
-            entry[kSecValueData as String] = Data(hex.utf8)
-            entry[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
-            status = SecItemAdd(entry as CFDictionary, nil)
+        let updated = SecItemUpdate(item as CFDictionary, value as CFDictionary)
+        guard updated == errSecItemNotFound else { return updated }
+        let entry = item.merging(value) { _, new in new }
+        let added = SecItemAdd(entry as CFDictionary, nil)
+        if added == errSecDuplicateItem {
+            return SecItemUpdate(item as CFDictionary, value as CFDictionary)
         }
-        return status == errSecSuccess
+        return added
+    }
+
+    static func saveError(_ code: OSStatus) -> String {
+        let reason: String
+        switch code {
+        case errSecUserCanceled: reason = "已取消钥匙串授权"
+        case errSecAuthFailed, errSecInteractionNotAllowed:
+            reason = "请先解锁登录钥匙串，并允许 Agent Daily Tools 更新配对密钥"
+        default: reason = SecCopyErrorMessageString(code, nil) as String? ?? "钥匙串写入失败"
+        }
+        return "屏幕已配对，密钥尚未保存。\(reason)（\(code)）。请在退出应用前点「恢复同步」重试。"
     }
 }
 
@@ -149,9 +162,10 @@ private extension Data {
         didSet { defaults.set(enabled, forKey: "displaySyncEnabled") }
     }
     private var pairingKey: Data?
+    private var pendingSave: (hex: String, error: OSStatus)?
     var paired: Bool { pairingKey != nil }
     var needsResume: Bool {
-        enabled && [.needsPermission, .unauthorized, .unpaired, .keyUnavailable].contains(status)
+        pendingSave != nil || (enabled && [.needsPermission, .unauthorized, .unpaired, .keyUnavailable].contains(status))
     }
 
     private let board: Board
@@ -200,6 +214,10 @@ private extension Data {
 
     @discardableResult func startSync(interactive: Bool) -> Status {
         guard canUseBluetooth(interactive: interactive) else { return status }
+        if let pendingSave {
+            guard interactive else { return .keyUnavailable }
+            guard persistPairingKey(pendingSave.hex) else { return .keyUnavailable }
+        }
         if pairingKey == nil {
             switch DisplayKey.load(interactive: interactive) {
             case .found(let key): pairingKey = key
@@ -217,6 +235,7 @@ private extension Data {
         enabled = false
         pairing = nil
         pairingKey = nil
+        pendingSave = nil
         lastSync = nil
         pendingPush = false
         recentSeqs.removeAll()
@@ -248,6 +267,7 @@ private extension Data {
     }
 
     var statusText: String {
+        if let pendingSave { return DisplayKey.saveError(pendingSave.error) }
         switch status {
         case .off: return "未开启"
         case .needsPermission: return "同步已暂停，点「恢复同步」授权蓝牙"
@@ -264,6 +284,21 @@ private extension Data {
     }
 
     // MARK: Pairing
+
+    // Pairing rotates the key on the board. Keep the new key in memory if the
+    // login keychain refuses the write so an explicit retry uses that same key.
+    private func persistPairingKey(_ hex: String) -> Bool {
+        let result = DisplayKey.save(hex)
+        guard result == errSecSuccess else {
+            pairingKey = nil
+            pendingSave = (hex, result)
+            status = .keyUnavailable
+            return false
+        }
+        pendingSave = nil
+        pairingKey = Data(hex: hex)
+        return true
+    }
 
     /// Pairs with the display showing `code`. Returns nil on success, otherwise a message for the user.
     func pair(code: String) async -> String? {
@@ -294,10 +329,9 @@ private extension Data {
         guard let answer = await request(["cmd": "pair", "code": code]) else { return "屏幕没有响应，请重试" }
         guard pairing == attempt else { return "配对已取消" }
         if answer["pair"] as? String == "ok", let key = answer["key"] as? String, let data = Data(hex: key), data.count == 32 {
-            guard DisplayKey.save(key) else { return "无法把配对密钥保存到钥匙串" }
-            pairingKey = data
             recentSeqs.removeAll()
             usedOpens.removeAll()
+            guard persistPairingKey(key) else { return statusText }
             status = .connected
             enabled = true
             board.refreshDailyUsage()
@@ -428,7 +462,7 @@ private extension Data {
             rx = nil
             inbox.removeAll()
             answer(nil)
-            status = .off
+            status = pendingSave == nil ? .off : .keyUnavailable
             return
         }
         guard canUseBluetooth(interactive: interactive) else { return }
