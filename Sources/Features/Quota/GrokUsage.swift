@@ -67,6 +67,19 @@ enum GrokUsage {
         }.value
     }
 
+    private static func number(_ value: Any) throws -> Double {
+        guard let n = value as? NSNumber, CFGetTypeID(n) != CFBooleanGetTypeID(),
+              n.doubleValue.isFinite else { throw invalid }
+        return n.doubleValue
+    }
+
+    // The billing API encodes cents as { "val": n }; protobuf omits val for zero.
+    private static func cents(_ value: Any?) throws -> Double? {
+        guard let value, !(value is NSNull) else { return nil }
+        guard let amount = value as? Object else { throw invalid }
+        return try number(amount["val"] ?? 0)
+    }
+
     static func decode(_ response: Object) throws -> Quota {
         guard let config = response["config"] as? Object else { throw invalid }
         let period = config["currentPeriod"] as? Object
@@ -77,7 +90,22 @@ enum GrokUsage {
         default: label = "订阅额度"
         }
         let reset = isoDate(period?["end"]) ?? isoDate(config["billingPeriodEnd"])
-        guard let window = QuotaWindow(label, used: config["creditUsagePercent"], reset: reset,
+        let used: Double
+        if let percent = config["creditUsagePercent"], !(percent is NSNull) {
+            used = try number(percent)
+        } else {
+            let limit = try cents(config["monthlyLimit"])
+            let spent = try cents(config["used"]) ?? 0
+            if let limit, limit > 0 {
+                used = spent / limit * 100
+            } else if label != "订阅额度", reset != nil, spent == 0, limit == nil {
+                // A current credits window at zero usage can omit all usage scalars.
+                used = 0
+            } else {
+                throw invalid
+            }
+        }
+        guard let window = QuotaWindow(label, used: min(100, max(0, used)), reset: reset,
                                        showUnusedReset: true) else { throw invalid }
         return Quota(windows: [window], credit: nil)
     }

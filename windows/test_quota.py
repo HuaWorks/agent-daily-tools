@@ -16,6 +16,19 @@ class QuotaTests(unittest.TestCase):
             self.assertEqual(request.full_url, "https://api.deepseek.com/user/balance")
         self.assertEqual(quota.window("每周", 60, None), "每周剩余 40%")
 
+    def test_grok_billing_windows(self):
+        period = {"type": "USAGE_PERIOD_TYPE_WEEKLY", "end": "2026-12-14T04:00:26.472Z"}
+        self.assertEqual(quota.decode_grok({"config": {"currentPeriod": period, "prepaidBalance": {"val": 99}}}),
+                         quota.window("每周", 0, period["end"]))
+        legacy = {"monthlyLimit": {"val": 400}, "used": {"val": 100}}
+        self.assertEqual(quota.decode_grok({"config": legacy}), "订阅额度剩余 75%")
+        self.assertEqual(quota.decode_grok({"config": dict(legacy, creditUsagePercent=10)}), "订阅额度剩余 90%")
+        self.assertEqual(quota.decode_grok({"config": dict(legacy, creditUsagePercent=115)}), "订阅额度剩余 0%")
+        for config in ({}, {"prepaidBalance": {"val": 50}}, {"creditUsagePercent": True},
+                       {"currentPeriod": period, "used": {"val": 40}}):
+            with self.subTest(config=config), self.assertRaises(quota.GrokQueryError):
+                quota.decode_grok({"config": config})
+
     def test_panel_key_takes_precedence(self):
         from io import BytesIO
         with patch.dict("os.environ", {"DEEPSEEK_API_KEY": "env-fixture"}), \

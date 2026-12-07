@@ -1,4 +1,5 @@
 import json
+import math
 import os
 import shutil
 import subprocess
@@ -57,6 +58,50 @@ def grok_rpc_error(error):
     return "Grok CLI 查询订阅额度失败，请稍后刷新"
 
 
+def decode_grok(response):
+    invalid = "Grok 未返回可识别的订阅额度"
+    cfg = response.get("config") if isinstance(response, dict) else None
+    if not isinstance(cfg, dict):
+        raise GrokQueryError(invalid)
+
+    def number(value):
+        if type(value) not in (int, float) or not math.isfinite(value):
+            raise GrokQueryError(invalid)
+        return value
+
+    def cents(value):
+        if value is None:
+            return None
+        if not isinstance(value, dict):
+            raise GrokQueryError(invalid)
+        return number(value.get("val", 0))
+
+    period = cfg.get("currentPeriod")
+    period = period if isinstance(period, dict) else {}
+    label = {"USAGE_PERIOD_TYPE_WEEKLY": "每周", "USAGE_PERIOD_TYPE_MONTHLY": "每月"}.get(period.get("type"), "订阅额度")
+    reset = None
+    for stamp in (period.get("end"), cfg.get("billingPeriodEnd")):
+        if isinstance(stamp, str):
+            try:
+                datetime.fromisoformat(stamp.replace("Z", "+00:00"))
+                reset = stamp
+                break
+            except ValueError:
+                pass
+    if cfg.get("creditUsagePercent") is not None:
+        used = number(cfg["creditUsagePercent"])
+    else:
+        limit = cents(cfg.get("monthlyLimit"))
+        spent = cents(cfg.get("used")) or 0
+        if limit is not None and limit > 0:
+            used = spent / limit * 100
+        elif label != "订阅额度" and reset and spent == 0 and limit is None:
+            used = 0
+        else:
+            raise GrokQueryError(invalid)
+    return window(label, min(100, max(0, used)), reset)
+
+
 def grok_quota():
     home = Path.home()
     exe = next((str(p) for p in (home / ".grok/bin/grok.exe", home / ".local/bin/grok.exe") if p.is_file()), None)
@@ -79,9 +124,7 @@ def grok_quota():
                         return reply["result"]
                 raise GrokQueryError("Grok CLI 查询中断或超时，请稍后刷新")
             rpc(1, "initialize", {"protocolVersion": 1, "clientCapabilities": {}, "clientInfo": {"name":"DailyTools","version":"1"}})
-            cfg = rpc(2, "_x.ai/billing", {})["config"]
-            period = cfg.get("currentPeriod") or {}
-            return window("订阅额度", cfg.get("creditUsagePercent"), period.get("end") or cfg.get("billingPeriodEnd"))
+            return decode_grok(rpc(2, "_x.ai/billing", {}))
         except GrokQueryError as error:
             return str(error)
         finally:
