@@ -148,6 +148,7 @@ private final class LauncherPanel: NSPanel {
         displayStatusItems.append(status)
         submenu.addItem(.separator())
         submenu.addItem(withTitle: "同步到屏幕", action: #selector(toggleDisplaySync), keyEquivalent: "").target = self
+        submenu.addItem(withTitle: "恢复同步…", action: #selector(resumeDisplaySync), keyEquivalent: "").target = self
         submenu.addItem(withTitle: "配对屏幕…", action: #selector(pairDisplay), keyEquivalent: "").target = self
         if displaySubscription == nil {
             displaySubscription = display.objectWillChange.receive(on: DispatchQueue.main).sink { [weak self] _ in
@@ -161,11 +162,11 @@ private final class LauncherPanel: NSPanel {
     }
 
     @objc private func toggleDisplaySync() {
-        if !display.enabled && !display.paired {
-            pairDisplay()
-        } else {
-            display.enabled.toggle()
-        }
+        if display.enabled { display.stopSync() } else { resumeDisplaySync() }
+    }
+
+    @objc private func resumeDisplaySync() {
+        if display.startSync(interactive: true) == .unpaired { pairDisplay() }
     }
 
     @objc private func pairDisplay() {
@@ -249,6 +250,7 @@ private final class LauncherPanel: NSPanel {
             return updater.updater.automaticallyChecksForUpdates && updater.updater.allowsAutomaticUpdates
         }
 #endif
+        if item.action == #selector(resumeDisplaySync) { return display.needsResume }
         if item.action == #selector(toggleDisplaySync) { item.state = display.enabled ? .on : .off }
         if item.action == #selector(moveToBuiltInDisplay) { return builtInDisplay != nil }
         if item.action == #selector(closeCurrentWindow) { return NSApp.keyWindow != nil }
@@ -338,9 +340,9 @@ if CommandLine.arguments.contains("--usage-today") {
             print(failure ?? "配对成功")
             exit(failure == nil ? 0 : 1)
         }
-        guard display.paired else { print("尚未配对屏幕"); exit(1) }
+        display.startSync(interactive: true)
+        guard display.paired else { print(display.statusText); exit(1) }
         board.refresh()
-        display.enabled = true
         for _ in 0..<60 where display.lastSync == nil || board.cards.values.contains(where: \.busy) {
             try? await Task.sleep(nanoseconds: 500_000_000)
             display.push()

@@ -1,7 +1,10 @@
+import asyncio
 import hashlib
 import hmac
 import json
+import threading
 import unittest
+from unittest.mock import AsyncMock, Mock, patch
 
 import display_sync
 import quota
@@ -53,37 +56,109 @@ class DisplaySyncTests(unittest.TestCase):
         self.assertEqual(display_sync.sign(key, 1765100000000, body), expected)
 
     def test_snapshot_lists_shortcut_tools(self):
-        result = display_sync.snapshot({}, {}, [], ["Codex", "Claude Code"], {"Claude Code": (1, "claude.exe")})
+        result = display_sync.snapshot({}, {}, [], ["Codex", "VS Code", "Claude Code"],
+                                       {"VS Code": (2, "Code.exe"), "Claude Code": (1, "claude.exe")})
         self.assertEqual(result["apps"], [
             {"name": "Codex", "icon": "codex", "state": "closed"},
+            {"name": "VS Code", "icon": "vscode", "state": "running"},
             {"name": "Claude Code", "icon": "claude", "state": "running"}])
 
-    def test_open_requests_need_signature_fresh_nonce_and_no_replay(self):
-        key = "cd" * 32
-        opened = []
-        sync = display_sync.DisplaySync(lambda: None, lambda: key, lambda _key: None, opened.append)
-        try:
-            sync.recent_seqs = [1765100000000]
-            sig = hmac.new(bytes.fromhex(key), b"open\n1765100000000\n1\nCodex", hashlib.sha256).hexdigest()
-            request = {"open": "Codex", "nonce": 1765100000000, "n": 1, "sig": sig}
-            sync.handle_open(dict(request, sig="00" * 32))
-            sync.handle_open(dict(request, nonce=1765099999999))
-            sync.handle_open(request)
-            sync.handle_open(request)  # replayed
-            self.assertEqual(opened, ["Codex"])
-        finally:
-            sync.close()
+    def create_sync(self, load_key, opened=None):
+        scanning = threading.Event()
+        stopped = threading.Event()
 
-    def test_disabled_sync_never_loads_bluetooth(self):
-        sync = display_sync.DisplaySync(lambda: None, lambda: None, lambda _key: None)
-        try:
-            self.assertEqual(sync.status_text(), "未开启")
-            self.assertFalse(sync.paired())
-            failures = []
-            sync.pair("12a", failures.append)
-            self.assertEqual(failures, ["请输入屏幕上的 6 位数字配对码"])
-        finally:
+        async def session(_sync):
+            scanning.set()
+            try:
+                await asyncio.Event().wait()
+            finally:
+                stopped.set()
+
+        mock_session = patch.object(display_sync.DisplaySync, "session", session)
+        mock_session.start()
+        self.addCleanup(mock_session.stop)
+        sync = display_sync.DisplaySync(lambda: None, load_key, Mock(), opened or Mock())
+
+        def close():
             sync.close()
+            sync.thread.join(2)
+            self.assertFalse(sync.thread.is_alive())
+
+        self.addCleanup(close)
+        return sync, scanning, stopped
+
+    def flush(self, sync):
+        done = threading.Event()
+        sync.loop.call_soon_threadsafe(done.set)
+        self.assertTrue(done.wait(2))
+
+    def test_one_key_read_for_sync_status_sending_and_display_taps(self):
+        key = "cd" * 32
+        read, opened = Mock(return_value=key), Mock()
+        sync, scanning, stopped = self.create_sync(read, opened)
+        sync.set_enabled(True)
+        self.assertTrue(scanning.wait(2))
+        sync.update({"v": 1})
+        link = Mock(request=AsyncMock(return_value={"ok": 1}))
+        asyncio.run_coroutine_threadsafe(sync.send(link), sync.loop).result(2)
+        nonce = link.request.call_args.args[0]["seq"]
+        sig = hmac.new(bytes.fromhex(key), f"open\n{nonce}\n1\nCodex".encode(), hashlib.sha256).hexdigest()
+        request = {"open": "Codex", "nonce": nonce, "n": 1, "sig": sig}
+        for message in (dict(request, sig="00" * 32), dict(request, nonce=0), request, request):
+            sync.loop.call_soon_threadsafe(sync.handle_open, message)
+        self.flush(sync)
+        opened.assert_called_once_with("Codex")
+        for _ in range(4):
+            self.assertIn("已连接", sync.status_text())
+        read.assert_called_once_with()
+        sync.set_enabled(False)
+        self.assertTrue(stopped.wait(2))
+        self.assertEqual(sync.status_text(), "未开启")
+        self.assertIsNone(sync.key)
+        self.assertEqual(sync.recent_seqs, [])
+        self.assertFalse(sync.used_opens)
+
+    def test_unavailable_and_missing_credentials_pause_until_explicit_retry(self):
+        read = Mock(side_effect=[OSError(), None, "invalid", "ac" * 32])
+        sync, scanning, _ = self.create_sync(read)
+        self.flush(sync)
+        self.assertEqual(sync.status_text(), "未开启")
+        read.assert_not_called()
+        invalid_code = Mock()
+        sync.pair("12a", invalid_code)
+        invalid_code.assert_called_once_with("请输入屏幕上的 6 位数字配对码")
+        sync.set_enabled(True)
+        self.flush(sync)
+        self.assertEqual(sync.status, "key-unavailable")
+        sync.update({"v": 1})
+        self.flush(sync)
+        read.assert_called_once_with()
+        self.assertFalse(scanning.is_set())
+        pair = Mock()
+        for _ in range(2):
+            sync.set_enabled(True, pair)
+            self.flush(sync)
+            self.assertEqual(sync.status, "unpaired")
+            self.assertFalse(scanning.is_set())
+        self.assertEqual(pair.call_count, 2)
+        sync.set_enabled(True)
+        self.assertTrue(scanning.wait(2))
+        self.assertEqual(read.call_count, 4)
+
+    def test_permission_denial_waits_for_resume(self):
+        read = Mock(return_value="ab" * 32)
+        sync, scanning, _ = self.create_sync(read)
+        denied = threading.Event()
+        sync.on_change = lambda: denied.set() if sync.status == "denied" else None
+        with patch.object(sync, "session", AsyncMock(side_effect=PermissionError())) as scan:
+            sync.set_enabled(True)
+            self.assertTrue(denied.wait(2))
+            sync.update({"v": 1})
+            self.flush(sync)
+            scan.assert_awaited_once()
+        sync.set_enabled(True)
+        self.assertTrue(scanning.wait(2))
+        read.assert_called_once_with()
 
 
 if __name__ == "__main__":

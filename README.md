@@ -21,7 +21,7 @@ The macOS and installed Windows editions check for, download, and install update
 
 ## What it does
 
-- **Switch tools in one click.** Open or focus Claude Code, Codex, DeepSeek Harness, Cursor, Antigravity, and ZCode. In the expanded panel, drag shortcuts to the vertical insertion line to reorder, right-click to remove, and use **＋** at the end of the row to add hidden tools back. Both layouts use the same order. The shortcut row shows which apps are running, with activity indicators where supported.
+- **Switch tools in one click.** Open or focus Claude Code, Codex, DeepSeek Harness, Cursor, Antigravity, ZCode, and VS Code. In the expanded panel, drag shortcuts to the vertical insertion line to reorder, right-click to remove, and use **＋** at the end of the row to add hidden tools back. Both layouts use the same order. The shortcut row shows which apps are running, with activity indicators where supported.
 - **Check quotas and balances.** See Codex and Claude usage limits, Grok usage, Antigravity model quotas, DeepSeek balances, and Xiaomi MiMo Token Plan credits. Add, remove, and reorder service cards.
 - **See today's local token usage.** View totals by model, including cached reads where the logs provide them. Supported local sources include Codex, Claude Code, DeepSeek Harness, Grok CLI, MiMo Code, and OpenCode.
 - **Explore usage history.** Open the statistics window to see daily tokens over the last 7 days, 30 days, or all time. Filter by service or click a day for model totals. History is stored locally in SQLite, starting with available records from the past 30 days.
@@ -43,6 +43,8 @@ In the expanded panel, click a card to refresh its quota and sync today’s loca
 ## Troubleshooting
 
 - **A card reports an expired login or missing key.** Sign in again in the original tool or update the service key, then refresh. On Windows, quit the app from the tray and reopen it after changing environment variables.
+- **macOS asks for display-sync access again.** Open **屏幕同步** and choose **恢复同步…** to authorize an existing pairing. If Bluetooth access was denied, enable Agent Daily Tools in System Settings → Privacy & Security → Bluetooth. Use a consistent signing identity and app location across builds so macOS can recognize the app after updates.
+- **Windows display sync is paused.** Open **屏幕同步** in the tray. If access was blocked, restore Bluetooth or credential access and choose **恢复同步…**. Choose **配对屏幕…** if the pairing is missing or expired.
 - **A Windows shortcut does not open the tool.** Right-click the shortcut and select the installed `.exe`.
 - **Some sessions are missing from statistics.** Totals depend on readable local records. The initial import covers available records from the last 30 days. Windows reads native Windows client data. WSL sessions require separate handling.
 

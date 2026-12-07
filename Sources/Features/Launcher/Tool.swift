@@ -7,6 +7,7 @@ enum Tool: String, CaseIterable {
     case cursor = "Cursor"
     case antigravity = "Antigravity"
     case zcode = "ZCode"
+    case vscode = "VS Code"
 
     var iconName: String {
         switch self {
@@ -16,6 +17,7 @@ enum Tool: String, CaseIterable {
         case .cursor: return "cursor"
         case .antigravity: return "antigravity"
         case .zcode: return "zcode"
+        case .vscode: return "vscode"
         }
     }
 
@@ -25,6 +27,7 @@ enum Tool: String, CaseIterable {
         case .codex: return "com.openai.codex"
         case .deepSeek: return "com.deepseek.dsh"
         case .zcode: return "dev.zcode.app"
+        case .vscode: return "com.microsoft.VSCode"
         case .antigravity: return "com.google.antigravity"
         case .cursor: return "com.todesktop.230313mzl4w4u92"
         }

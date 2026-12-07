@@ -5,7 +5,8 @@ import os
 from pathlib import Path
 import subprocess
 
-TOOLS = {"Claude Code": ("claude",), "Codex": ("codex",), "DeepSeek Harness": ("deepseek harness", "dsh", "deepseek-harness"), "Cursor": ("cursor",), "Antigravity": ("antigravity",), "ZCode": ("zcode",)}
+TOOLS = {"Claude Code": ("claude",), "Codex": ("codex",), "DeepSeek Harness": ("deepseek harness", "dsh", "deepseek-harness"), "Cursor": ("cursor",), "Antigravity": ("antigravity",), "ZCode": ("zcode",),
+         "VS Code": ("code", "visual studio code")}
 u = ctypes.WinDLL("user32", use_last_error=True)
 k = ctypes.WinDLL("kernel32", use_last_error=True)
 callback = ctypes.WINFUNCTYPE(w.BOOL, w.HWND, w.LPARAM)
@@ -75,6 +76,11 @@ def windows(paths):
 
 def discover(name):
     programs = Path(os.environ["LOCALAPPDATA"]) / "Programs"
+    if name == "VS Code":
+        for root in (programs, Path(os.environ["ProgramFiles"])):
+            code = root / "Microsoft VS Code" / "Code.exe"
+            if code.is_file():
+                return str(code)
     for stem in TOOLS[name]:
         for folder in (programs / stem, Path(os.environ["ProgramFiles"]) / stem,
                        Path(os.environ["LOCALAPPDATA"]) / stem):

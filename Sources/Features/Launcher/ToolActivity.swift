@@ -65,7 +65,7 @@ actor LocalSessionActivity {
             case .claude: result[tool] = claude(launch)
             case .codex: result[tool] = codex(launch)
             case .deepSeek: result[tool] = harness(launch)
-            case .cursor, .antigravity, .zcode: result[tool] = .running
+            case .cursor, .antigravity, .zcode, .vscode: result[tool] = .running
             }
         }
         return result

@@ -30,7 +30,7 @@ LABELS = (("5 小时", "5h"), ("每周", "Week"), ("每天", "Day"), ("每月", 
 NAMES = {"智谱 GLM Coding Plan": "Zhipu"}
 # Icon names in the firmware (main/tool_icons.cpp), same as the macOS Tool.iconName.
 ICONS = {"Claude Code": "claude", "Codex": "codex", "DeepSeek Harness": "deepseek", "Cursor": "cursor",
-         "Antigravity": "antigravity", "ZCode": "zcode"}
+         "Antigravity": "antigravity", "ZCode": "zcode", "VS Code": "vscode"}
 
 
 def ascii_label(label):
@@ -81,6 +81,10 @@ def snapshot(report, quotas, order, shortcuts=(), running=()):
     return result
 
 
+def valid_key(value):
+    return isinstance(value, str) and re.fullmatch(r"[0-9a-fA-F]{64}", value) is not None
+
+
 def sign(key_hex, seq, body):
     return hmac.new(bytes.fromhex(key_hex), f"{seq}\n{body}".encode(), hashlib.sha256).hexdigest()
 
@@ -103,20 +107,57 @@ class DisplaySync:
         self.recent_seqs = []  # nonces the display may use for "open" requests
         self.used_opens = set()  # (nonce, counter) already acted on
         self.enabled = False
-        self.status = "off"  # off, bluetooth-off, searching, connected, rejected
+        self.key = None
+        self.session_task = None
+        self.status = "off"
         self.last_sync = None
         self.latest = None
         self.pair_request = None  # (code, callback)
         self.loop = asyncio.new_event_loop()
         self.wake = None
         self.closing = False
-        threading.Thread(target=self.loop.run_forever, daemon=True).start()
-        asyncio.run_coroutine_threadsafe(self.main(), self.loop)
+        self.thread = threading.Thread(target=self.run, daemon=True)
+        self.thread.start()
 
-    # ---- called from the UI thread
+    def run(self):
+        asyncio.set_event_loop(self.loop)
+        try:
+            self.loop.run_until_complete(self.main())
+        finally:
+            self.loop.close()
 
-    def set_enabled(self, enabled):
+    # Configuration and Bluetooth callbacks share one loop. In particular, a late
+    # pairing reply cannot overwrite a subsequent request to turn off sync.
+    def set_enabled(self, enabled, on_unpaired=None):
+        self.loop.call_soon_threadsafe(self.configure, enabled, on_unpaired)
+
+    def configure(self, enabled, on_unpaired):
         self.enabled = enabled
+        if not enabled:
+            if self.session_task:
+                self.session_task.cancel()
+            if self.pair_request:
+                self.finish_pairing("配对已取消")
+            self.key = None
+            self.last_sync = None
+            self.recent_seqs.clear()
+            self.used_opens.clear()
+            self.set_status("off")
+        else:
+            if self.key is None:
+                try:
+                    key = self.load_key()
+                    self.key = key if valid_key(key) else None
+                except (OSError, UnicodeError):
+                    self.set_status("key-unavailable")
+                    return
+                if self.key is None:
+                    self.set_status("unpaired")
+                    if on_unpaired:
+                        on_unpaired()
+                    return
+            if self.status != "connected":
+                self.set_status("searching")
         self.notify()
 
     def update(self, data):
@@ -130,26 +171,33 @@ class DisplaySync:
         if len(code) != 6:
             callback("请输入屏幕上的 6 位数字配对码")
             return
+        self.loop.call_soon_threadsafe(self.begin_pairing, code, callback)
+
+    def begin_pairing(self, code, callback):
+        if self.pair_request:
+            callback("已有配对正在进行")
+            return
         self.pair_request = (code, callback)
         self.notify()
 
-    def paired(self):
-        try:
-            return bool(self.load_key())
-        except OSError:
-            return False
-
     def status_text(self):
-        if self.status == "connected":
-            if not self.paired():
+        status = self.status
+        if status == "connected":
+            if self.key is None:
                 return "已连接，尚未配对"
-            return "已连接" + (f" · {self.last_sync:%H:%M} 已同步" if self.last_sync else "")
-        return {"off": "未开启", "bluetooth-off": "找不到可用的蓝牙，请确认蓝牙已打开",
-                "searching": "正在寻找屏幕…", "rejected": "配对已失效，请重新配对屏幕"}[self.status]
+            last_sync = self.last_sync
+            return "已连接" + (f" · {last_sync:%H:%M} 已同步" if last_sync else "")
+        return {"key-unavailable": "配对密钥暂不可读，请检查 Windows 凭据管理器后点「恢复同步」",
+                "unpaired": "尚未配对屏幕", "denied": "蓝牙访问受限，请在 Windows 允许访问后点「恢复同步」",
+                "off": "未开启", "bluetooth-off": "找不到可用的蓝牙，请确认蓝牙已打开",
+                "searching": "正在寻找屏幕…", "rejected": "配对已失效，请重新配对屏幕"}[status]
 
     def close(self):
+        self.loop.call_soon_threadsafe(self.shutdown)
+
+    def shutdown(self):
         self.closing = True
-        self.notify()
+        self.configure(False, None)
 
     # ---- Bluetooth thread
 
@@ -165,19 +213,39 @@ class DisplaySync:
     async def main(self):
         self.wake = asyncio.Event()
         while not self.closing:
-            if not (self.enabled or self.pair_request):
-                self.set_status("off")
+            if not (self.pair_request or (self.enabled and self.key and self.status not in ("denied", "rejected"))):
                 await self.wake.wait()
                 self.wake.clear()
                 continue
+            self.session_task = self.loop.create_task(self.run_session())
             try:
-                await self.session()
-            except Exception as error:  # Bluetooth adapter missing or off, connection dropped, ...
-                if self.pair_request:
-                    self.finish_pairing("没有找到屏幕。请确认屏幕通电、在电脑旁边，并且蓝牙已打开")
-                self.set_status("bluetooth-off" if "adapter" in str(error).lower() or "radio" in str(error).lower()
-                                else "searching")
-                await asyncio.sleep(5)
+                await self.session_task
+            except asyncio.CancelledError:
+                pass
+            finally:
+                self.session_task = None
+
+    async def run_session(self):
+        try:
+            await self.session()
+        except Exception as error:
+            reason = getattr(getattr(error, "reason", None), "name", "")
+            denied = (reason.startswith("DENIED_") or isinstance(error, PermissionError)
+                      or getattr(error, "winerror", None) in (5, -2147024891))
+            if self.pair_request:
+                self.finish_pairing("蓝牙访问受限，请在 Windows 中允许访问" if denied else
+                                    "没有找到屏幕。请确认屏幕通电、在电脑旁边，并且蓝牙已打开")
+            if denied:
+                self.set_status("denied")
+                return
+            unavailable = reason in ("POWERED_OFF", "NO_BLUETOOTH", "NO_BLE_CENTRAL_ROLE")
+            self.set_status("bluetooth-off" if unavailable else "searching")
+            await asyncio.sleep(5)
+        finally:
+            if not self.enabled and not self.pair_request:
+                self.set_status("off")
+            elif self.enabled and not self.key and self.status not in ("denied", "key-unavailable"):
+                self.set_status("unpaired")
 
     async def session(self):
         from bleak import BleakClient, BleakScanner
@@ -191,7 +259,12 @@ class DisplaySync:
                 self.finish_pairing("没有找到屏幕。请确认屏幕通电、在电脑旁边，并且正显示配对码")
             return
         gone = asyncio.Event()
-        async with BleakClient(device, disconnected_callback=lambda _c: self.loop.call_soon_threadsafe(gone.set)) as client:
+
+        def disconnected(_client):
+            gone.set()
+            self.wake.set()
+
+        async with BleakClient(device, disconnected_callback=disconnected) as client:
             link = Link(client, self.handle_open)
             await client.start_notify(TX, link.on_notify)
             if self.status != "rejected":
@@ -201,12 +274,16 @@ class DisplaySync:
                 self.wake.clear()
                 if self.pair_request:
                     await self.do_pair(link)
+                if not self.pair_request and (not self.enabled or not self.key):
+                    return
                 wait = HEARTBEAT
-                if self.enabled and self.latest and self.paired():
+                if self.enabled and self.latest and self.key:
                     # Changed data goes out at most every MIN_INTERVAL; unchanged data as a heartbeat.
                     due = sent + (MIN_INTERVAL if self.latest is not link.sent else HEARTBEAT)
                     if time.time() >= due:
                         await self.send(link)
+                        if self.status == "rejected":
+                            return
                         sent = time.time()
                     else:
                         wait = due - time.time()
@@ -218,12 +295,15 @@ class DisplaySync:
     async def do_pair(self, link):
         code, _ = self.pair_request
         answer = await link.request({"cmd": "pair", "code": code})
-        if answer and answer.get("pair") == "ok" and len(answer.get("key", "")) == 64:
+        if answer and answer.get("pair") == "ok" and valid_key(answer.get("key")):
             try:
                 self.save_key(answer["key"])
             except OSError:
                 self.finish_pairing("无法把配对密钥保存到 Windows 凭据管理器")
                 return
+            self.key = answer["key"]
+            self.recent_seqs.clear()
+            self.used_opens.clear()
             self.enabled = True
             self.status = "connected"
             link.sent = None
@@ -242,14 +322,14 @@ class DisplaySync:
         self.on_change()
 
     async def send(self, link):
-        data = self.latest
-        data = dict(data, updated=datetime.now().strftime("%H:%M"))
+        snapshot = self.latest
+        data = dict(snapshot, updated=datetime.now().strftime("%H:%M"))
         body = json.dumps(data, separators=(",", ":"))
         seq = int(time.time() * 1000)
         self.recent_seqs = [*self.recent_seqs, seq][-10:]
         self.used_opens = {used for used in self.used_opens if used[0] in self.recent_seqs}
-        answer = await link.request({"cmd": "snap", "seq": seq, "body": body, "sig": sign(self.load_key(), seq, body)})
-        link.sent = self.latest
+        answer = await link.request({"cmd": "snap", "seq": seq, "body": body, "sig": sign(self.key, seq, body)})
+        link.sent = snapshot
         if answer and answer.get("err") == "auth":
             self.set_status("rejected")
         elif answer and "ok" in answer:
@@ -264,7 +344,7 @@ class DisplaySync:
         """The display asks to open or switch to one of the shortcut tools."""
         try:
             name, nonce, counter = request["open"], int(request["nonce"]), int(request["n"])
-            key = self.load_key()
+            key = self.key
         except (KeyError, TypeError, ValueError, OSError):
             return
         if (not key or nonce not in self.recent_seqs or (nonce, counter) in self.used_opens

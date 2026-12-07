@@ -29,7 +29,7 @@ if not TOOL_ICONS.is_dir():
 
 TOOL_ICON_NAMES = {
     "Claude Code": "claude", "Codex": "codex", "DeepSeek Harness": "deepseek",
-    "Cursor": "cursor", "Antigravity": "antigravity", "ZCode": "zcode",
+    "Cursor": "cursor", "Antigravity": "antigravity", "ZCode": "zcode", "VS Code": "vscode",
 }
 
 
@@ -183,6 +183,9 @@ class Tray(wx.adv.TaskBarIcon):
         sync = display.AppendCheckItem(wx.ID_ANY, "同步到屏幕")
         sync.Check(self.frame.display.enabled)
         menu.Bind(wx.EVT_MENU, lambda event: self.frame.toggle_display(event.IsChecked()), sync)
+        if self.frame.display.status in ("key-unavailable", "unpaired", "denied"):
+            resume = display.Append(wx.ID_ANY, "恢复同步…")
+            menu.Bind(wx.EVT_MENU, lambda _: self.frame.toggle_display(True), resume)
         pair = display.Append(wx.ID_ANY, "配对屏幕…")
         menu.Bind(wx.EVT_MENU, lambda _: self.frame.pair_display(), pair)
         menu.AppendSubMenu(display, "屏幕同步")
@@ -262,7 +265,7 @@ class Board(wx.Frame):
         toolbar.Add(self.drag_area, 0, wx.EXPAND | wx.RIGHT, self.FromDIP(4))
         self.tool_grid = wx.GridSizer(cols=3, vgap=4, hgap=4)
         for name in launcher.TOOLS:
-            control = button(panel, {"Claude Code":"Cl", "Codex":"Cx", "DeepSeek Harness":"DS", "Cursor":"Cu", "Antigravity":"Ag", "ZCode":"Zc"}[name],
+            control = button(panel, {"Claude Code":"Cl", "Codex":"Cx", "DeepSeek Harness":"DS", "Cursor":"Cu", "Antigravity":"Ag", "ZCode":"Zc", "VS Code":"VS"}[name],
                              lambda n=name: self.activate(n))
             control.SetMinSize(self.FromDIP((38, 33)))
             icon = TOOL_ICONS / (TOOL_ICON_NAMES[name] + ".png")
@@ -816,10 +819,7 @@ class Board(wx.Frame):
                                                       self.shortcuts, self.running_tools))
 
     def toggle_display(self, enabled):
-        if enabled and not self.display.paired():
-            self.pair_display()
-            return
-        self.display.set_enabled(enabled)
+        self.display.set_enabled(enabled, on_unpaired=lambda: wx.CallAfter(self.pair_display))
         self.prefs["displaySync"] = enabled
         self.save()
         if enabled:
@@ -827,6 +827,8 @@ class Board(wx.Frame):
             self.push_display()
 
     def pair_display(self):
+        if self.closing:
+            return
         dialog = wx.TextEntryDialog(self, "屏幕没配对过时会直接显示 6 位配对码；配对新电脑时，长按屏幕 2 秒显示配对码。",
                                     "配对屏幕")
         try:

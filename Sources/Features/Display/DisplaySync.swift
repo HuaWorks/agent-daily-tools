@@ -3,6 +3,7 @@ import Combine
 import CoreBluetooth
 import CryptoKit
 import Security
+import LocalAuthentication
 import SwiftUI
 import AppKit
 
@@ -78,13 +79,35 @@ enum DisplayKey {
         kSecAttrAccount as String: "pairing-key",
     ]
 
-    static func load() -> Data? {
+    enum ReadResult { case found(Data), missing, unavailable }
+
+    // Existing pairing items live in the file-based login keychain. Its ACL
+    // dialogs use the legacy interaction setting; restore it after this read.
+    @MainActor static func load(interactive: Bool) -> ReadResult {
+        var restoreInteraction = false
+        if !interactive {
+            var allowed = DarwinBoolean(false)
+            guard SecKeychainGetUserInteractionAllowed(&allowed) == errSecSuccess else { return .unavailable }
+            if allowed.boolValue {
+                guard SecKeychainSetUserInteractionAllowed(false) == errSecSuccess else { return .unavailable }
+                restoreInteraction = true
+            }
+        }
+        defer { if restoreInteraction { SecKeychainSetUserInteractionAllowed(true) } }
         var query = item
         query[kSecReturnData as String] = true
+        if !interactive {
+            let context = LAContext()
+            context.interactionNotAllowed = true
+            query[kSecUseAuthenticationContext as String] = context
+        }
         var result: CFTypeRef?
-        guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess, let data = result as? Data,
-              let hex = String(data: data, encoding: .utf8) else { return nil }
-        return Data(hex: hex)
+        let status = SecItemCopyMatching(query as CFDictionary, &result)
+        if status == errSecItemNotFound { return .missing }
+        guard status == errSecSuccess else { return .unavailable }
+        guard let data = result as? Data, let hex = String(data: data, encoding: .utf8),
+              let key = Data(hex: hex), key.count == 32 else { return .missing }
+        return .found(key)
     }
 
     static func save(_ hex: String) -> Bool {
@@ -117,19 +140,19 @@ private extension Data {
 
 @MainActor final class DisplaySync: NSObject, ObservableObject {
     enum Status: Equatable {
-        case off, bluetoothOff, unauthorized, searching, connected, rejected
+        case off, bluetoothOff, unauthorized, needsPermission, keyUnavailable, unpaired, searching, connected, rejected
     }
 
     @Published private(set) var status: Status = .off
     @Published private(set) var lastSync: Date?
-    @Published var enabled: Bool {
-        didSet {
-            defaults.set(enabled, forKey: "displaySyncEnabled")
-            if enabled { board.refreshDailyUsage() }
-            updateConnection()
-        }
+    @Published private(set) var enabled: Bool {
+        didSet { defaults.set(enabled, forKey: "displaySyncEnabled") }
     }
-    var paired: Bool { DisplayKey.load() != nil }
+    private var pairingKey: Data?
+    var paired: Bool { pairingKey != nil }
+    var needsResume: Bool {
+        enabled && [.needsPermission, .unauthorized, .unpaired, .keyUnavailable].contains(status)
+    }
 
     private let board: Board
     private let defaults: UserDefaults
@@ -139,7 +162,7 @@ private extension Data {
     private var inbox = Data()
     private var reply: CheckedContinuation<[String: Any]?, Never>?
     private var busy = false
-    private var pairing = false
+    private var pairing: UUID?
     private var subscriptions: Set<AnyCancellable> = []
     private var timer: Timer?
     private var appTimer: Timer?
@@ -172,6 +195,32 @@ private extension Data {
         appTimer = Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.refreshAppStates() }
         }
+        if enabled { startSync(interactive: false) }
+    }
+
+    @discardableResult func startSync(interactive: Bool) -> Status {
+        guard canUseBluetooth(interactive: interactive) else { return status }
+        if pairingKey == nil {
+            switch DisplayKey.load(interactive: interactive) {
+            case .found(let key): pairingKey = key
+            case .missing: status = .unpaired; return status
+            case .unavailable: status = .keyUnavailable; return status
+            }
+        }
+        enabled = true
+        updateConnection(interactive: interactive)
+        if interactive { board.refreshDailyUsage() }
+        return status
+    }
+
+    func stopSync() {
+        enabled = false
+        pairing = nil
+        pairingKey = nil
+        lastSync = nil
+        pendingPush = false
+        recentSeqs.removeAll()
+        usedOpens.removeAll()
         updateConnection()
     }
 
@@ -201,6 +250,9 @@ private extension Data {
     var statusText: String {
         switch status {
         case .off: return "未开启"
+        case .needsPermission: return "同步已暂停，点「恢复同步」授权蓝牙"
+        case .keyUnavailable: return enabled ? "配对密钥暂不可读，点「恢复同步」授权" : "配对密钥暂不可读，请解锁钥匙串后开启同步"
+        case .unpaired: return "尚未配对屏幕"
         case .bluetoothOff: return "蓝牙已关闭"
         case .unauthorized: return "没有蓝牙权限，请在系统设置 › 隐私与安全性 › 蓝牙中允许"
         case .searching: return "正在寻找屏幕…"
@@ -217,24 +269,38 @@ private extension Data {
     func pair(code: String) async -> String? {
         let code = code.filter(\.isNumber)
         guard code.count == 6 else { return "请输入屏幕上的 6 位数字配对码" }
-        pairing = true
-        defer { pairing = false; updateConnection() }
-        updateConnection()
+        guard pairing == nil else { return "已有配对正在进行" }
+        let attempt = UUID()
+        pairing = attempt
+        defer {
+            if pairing == attempt {
+                pairing = nil
+                updateConnection()
+                push()
+            }
+        }
+        updateConnection(interactive: true)
         // Wait up to 15 s for the display to be found and connected.
         var waited = 0
         while rx == nil || !(status == .connected || status == .rejected), waited < 30 {
+            guard pairing == attempt else { return "配对已取消" }
             if status == .bluetoothOff { return "蓝牙已关闭，请先打开蓝牙" }
             if status == .unauthorized { return "没有蓝牙权限，请在系统设置 › 隐私与安全性 › 蓝牙中允许" }
             try? await Task.sleep(nanoseconds: 500_000_000)
             waited += 1
         }
+        guard pairing == attempt else { return "配对已取消" }
         guard rx != nil else { return "没有找到屏幕。请确认屏幕通电、在电脑旁边，并且正显示配对码" }
         guard let answer = await request(["cmd": "pair", "code": code]) else { return "屏幕没有响应，请重试" }
-        if answer["pair"] as? String == "ok", let key = answer["key"] as? String, Data(hex: key)?.count == 32 {
+        guard pairing == attempt else { return "配对已取消" }
+        if answer["pair"] as? String == "ok", let key = answer["key"] as? String, let data = Data(hex: key), data.count == 32 {
             guard DisplayKey.save(key) else { return "无法把配对密钥保存到钥匙串" }
+            pairingKey = data
+            recentSeqs.removeAll()
+            usedOpens.removeAll()
             status = .connected
             enabled = true
-            push()
+            board.refreshDailyUsage()
             return nil
         }
         if answer["reason"] as? String == "not_pairing" { return "屏幕不在配对模式。请长按屏幕 2 秒，出现配对码后重试" }
@@ -244,9 +310,9 @@ private extension Data {
     // MARK: Sending
 
     func push() {
-        guard enabled, status == .connected else { return }
+        guard enabled, pairing == nil, status == .connected else { return }
         guard !busy else { pendingPush = true; return }  // Sent once the current request finishes.
-        guard let key = DisplayKey.load(),
+        guard let key = pairingKey,
               let body = try? JSONSerialization.data(withJSONObject: snapshot()),
               let text = String(data: body, encoding: .utf8) else { return }
         let seq = Int64(Date().timeIntervalSince1970 * 1000)
@@ -254,7 +320,9 @@ private extension Data {
                                       "sig": DisplayLink.signature(key: key, seq: seq, body: text)]
         rememberSeq(seq)
         Task {
+            guard enabled, pairingKey == key else { return }
             let answer = await request(message)
+            guard enabled, pairingKey == key else { return }
             if answer?["err"] as? String == "auth" { status = .rejected }
             else if answer?["ok"] != nil { lastSync = Date() }
             if pendingPush {
@@ -277,7 +345,7 @@ private extension Data {
         guard let name = request["open"] as? String, let tool = Tool(rawValue: name),
               let nonce = (request["nonce"] as? NSNumber)?.int64Value,
               let counter = (request["n"] as? NSNumber)?.int64Value,
-              let sig = request["sig"] as? String, let key = DisplayKey.load(),
+              let sig = request["sig"] as? String, let key = pairingKey,
               recentSeqs.contains(nonce), !usedOpens.contains("\(nonce):\(counter)"),
               DisplayLink.openIsSigned(key: key, nonce: nonce, counter: counter, name: name, sig: sig) else { return }
         usedOpens.insert("\(nonce):\(counter)")
@@ -323,7 +391,7 @@ private extension Data {
             data.removeFirst(min(chunk, data.count))
         }
         let timeout = Task { [weak self] in
-            try? await Task.sleep(nanoseconds: 10_000_000_000)
+            do { try await Task.sleep(nanoseconds: 10_000_000_000) } catch { return }
             self?.answer(nil)
         }
         defer { timeout.cancel() }
@@ -337,20 +405,42 @@ private extension Data {
 
     // MARK: Connection
 
-    private var wantsConnection: Bool { enabled || pairing }
+    private var wantsConnection: Bool { pairing != nil || (enabled && paired) }
 
-    private func updateConnection() {
+    private func canUseBluetooth(interactive: Bool) -> Bool {
+        switch CBManager.authorization {
+        case .allowedAlways: return true
+        case .notDetermined where interactive: return true
+        case .notDetermined: status = .needsPermission
+        default: status = .unauthorized
+        }
+        return false
+    }
+
+    private func updateConnection(interactive: Bool = false) {
         guard wantsConnection else {
             if let central, let peripheral { central.cancelPeripheralConnection(peripheral) }
-            central?.stopScan()
+            if central?.isScanning == true { central?.stopScan() }
+            central?.delegate = nil
+            central = nil
+            peripheral?.delegate = nil
+            peripheral = nil
+            rx = nil
+            inbox.removeAll()
+            answer(nil)
             status = .off
             return
         }
+        guard canUseBluetooth(interactive: interactive) else { return }
         guard let central else {
-            central = CBCentralManager(delegate: self, queue: nil)  // Asks for Bluetooth permission on first use.
+            status = .searching
+            central = CBCentralManager(delegate: self, queue: nil, options: [CBCentralManagerOptionShowPowerAlertKey: false])
             return
         }
-        guard central.state == .poweredOn else { return }
+        guard central.state == .poweredOn else {
+            if central.state == .poweredOff { status = .bluetoothOff }
+            return
+        }
         if peripheral == nil, !central.isScanning {
             status = .searching
             central.scanForPeripherals(withServices: [DisplayLink.service])
@@ -363,7 +453,10 @@ private extension Data {
         inbox.removeAll()
         answer(nil)
         if status != .rejected || !wantsConnection { status = wantsConnection ? .searching : .off }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in self?.updateConnection() }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
+            guard let self, self.wantsConnection else { return }
+            self.updateConnection()
+        }
     }
 
     private func received(_ data: Data) {
@@ -381,8 +474,10 @@ private extension Data {
 extension DisplaySync: CBCentralManagerDelegate, CBPeripheralDelegate {
     nonisolated func centralManagerDidUpdateState(_ central: CBCentralManager) {
         MainActor.assumeIsolated {
+            guard central === self.central, wantsConnection else { return }
             switch central.state {
             case .poweredOn: updateConnection()
+            case .unknown, .resetting: status = .searching
             case .unauthorized: status = .unauthorized
             default:
                 if wantsConnection { status = .bluetoothOff }
@@ -395,7 +490,7 @@ extension DisplaySync: CBCentralManagerDelegate, CBPeripheralDelegate {
     nonisolated func centralManager(_ central: CBCentralManager, didDiscover peripheral: CBPeripheral,
                                     advertisementData: [String: Any], rssi RSSI: NSNumber) {
         MainActor.assumeIsolated {
-            guard self.peripheral == nil else { return }
+            guard central === self.central, wantsConnection, self.peripheral == nil else { return }
             central.stopScan()
             self.peripheral = peripheral
             peripheral.delegate = self
@@ -404,25 +499,32 @@ extension DisplaySync: CBCentralManagerDelegate, CBPeripheralDelegate {
     }
 
     nonisolated func centralManager(_ central: CBCentralManager, didConnect peripheral: CBPeripheral) {
-        peripheral.discoverServices([DisplayLink.service])
+        MainActor.assumeIsolated {
+            guard central === self.central, peripheral === self.peripheral, wantsConnection else { return }
+            peripheral.discoverServices([DisplayLink.service])
+        }
     }
 
     nonisolated func centralManager(_ central: CBCentralManager, didFailToConnect peripheral: CBPeripheral, error: Error?) {
-        MainActor.assumeIsolated { reset() }
+        MainActor.assumeIsolated { if peripheral === self.peripheral { reset() } }
     }
 
     nonisolated func centralManager(_ central: CBCentralManager, didDisconnectPeripheral peripheral: CBPeripheral,
                                     error: Error?) {
-        MainActor.assumeIsolated { reset() }
+        MainActor.assumeIsolated { if peripheral === self.peripheral { reset() } }
     }
 
     nonisolated func peripheral(_ peripheral: CBPeripheral, didDiscoverServices error: Error?) {
-        guard let service = peripheral.services?.first(where: { $0.uuid == DisplayLink.service }) else { return }
-        peripheral.discoverCharacteristics([DisplayLink.rx, DisplayLink.tx], for: service)
+        MainActor.assumeIsolated {
+            guard peripheral === self.peripheral, wantsConnection,
+                  let service = peripheral.services?.first(where: { $0.uuid == DisplayLink.service }) else { return }
+            peripheral.discoverCharacteristics([DisplayLink.rx, DisplayLink.tx], for: service)
+        }
     }
 
     nonisolated func peripheral(_ peripheral: CBPeripheral, didDiscoverCharacteristicsFor service: CBService, error: Error?) {
         MainActor.assumeIsolated {
+            guard peripheral === self.peripheral, wantsConnection else { return }
             let characteristics = service.characteristics ?? []
             guard let rx = characteristics.first(where: { $0.uuid == DisplayLink.rx }),
                   let tx = characteristics.first(where: { $0.uuid == DisplayLink.tx }) else { return }
@@ -434,7 +536,7 @@ extension DisplaySync: CBCentralManagerDelegate, CBPeripheralDelegate {
     nonisolated func peripheral(_ peripheral: CBPeripheral, didUpdateNotificationStateFor characteristic: CBCharacteristic,
                                 error: Error?) {
         MainActor.assumeIsolated {
-            guard error == nil, characteristic.isNotifying else { return }
+            guard peripheral === self.peripheral, wantsConnection, error == nil, characteristic.isNotifying else { return }
             status = .connected
             push()
             refreshAppStates()
@@ -443,7 +545,7 @@ extension DisplaySync: CBCentralManagerDelegate, CBPeripheralDelegate {
 
     nonisolated func peripheral(_ peripheral: CBPeripheral, didUpdateValueFor characteristic: CBCharacteristic, error: Error?) {
         guard let value = characteristic.value else { return }
-        MainActor.assumeIsolated { received(value) }
+        MainActor.assumeIsolated { if peripheral === self.peripheral, wantsConnection { received(value) } }
     }
 }
 
@@ -459,8 +561,9 @@ struct DisplayMenu: View {
             Toggle("同步到屏幕", isOn: Binding(
                 get: { display.enabled },
                 set: { on in
-                    if on && !display.paired { pair() } else { display.enabled = on }
+                    if on { resume() } else { display.stopSync() }
                 }))
+            if display.needsResume { Button("恢复同步…", action: resume) }
             Button("配对屏幕…", action: pair)
         } label: {
             Image(systemName: "display").frame(width: 24, height: 24).foregroundStyle(tint)
@@ -472,10 +575,14 @@ struct DisplayMenu: View {
         .accessibilityLabel("屏幕同步")
     }
 
+    private func resume() {
+        if display.startSync(interactive: true) == .unpaired { pair() }
+    }
+
     private var tint: Color {
         switch display.status {
         case .connected where display.paired: return .green
-        case .rejected, .unauthorized: return .orange
+        case .rejected, .unauthorized, .needsPermission, .keyUnavailable: return .orange
         default: return .primary
         }
     }
