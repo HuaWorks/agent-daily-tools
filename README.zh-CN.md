@@ -12,7 +12,7 @@
 
 从 [GitHub Releases](https://github.com/HuaWorks/agent-daily-tools/releases/latest) 下载适用于你电脑的安装包。
 
-栖台 Perch 原名 Agent Daily Tools。旧版安装包和已有快捷方式可能仍显示原名。
+栖台 Perch 原名 Agent Daily Tools。macOS 更新后首次启动时，会把系统或用户「应用程序」目录里的 `Agent Daily Tools.app` 自动改为 `Perch.app`，并从新位置重新打开、刷新图标。如果目标名称已被占用，或系统禁止更名，应用会继续从原位置启动。
 
 | 平台 | 下载与安装 |
 | --- | --- |

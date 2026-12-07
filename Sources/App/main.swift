@@ -50,6 +50,16 @@ private final class LauncherPanel: NSPanel {
     }
 #endif
     func applicationDidFinishLaunching(_ notification: Notification) {
+        Task { @MainActor in
+            if await LegacyInstallation.relaunchIfNeeded() {
+                NSApp.terminate(nil)
+            } else {
+                startPanel()
+            }
+        }
+    }
+
+    private func startPanel() {
         installMainMenu()
         panel = LauncherPanel(contentRect: .zero, styleMask: .borderless, backing: .buffered, defer: false)
         panel.title = DailyToolsApp.name

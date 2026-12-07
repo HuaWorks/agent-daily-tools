@@ -36,7 +36,9 @@ DAILYTOOLS_SIGNING_IDENTITY=$(security find-identity -v -p codesigning "$keychai
     awk -v team="($APPLE_TEAM_ID)" '/Developer ID Application:/ && index($0, team) {print $2; exit}')
 : "${DAILYTOOLS_SIGNING_IDENTITY:?No matching Developer ID Application identity}"
 
-./build.sh
+# The temporary signing keychain stays private; ship a bundle whose resources
+# and executable are readable by every user of /Applications.
+(umask 022; ./build.sh)
 name="Perch-$DAILYTOOLS_VERSION.dmg"
 dmg="build/release/$name"
 ./scripts/package-dmg.sh "$dmg"

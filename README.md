@@ -12,7 +12,7 @@ If you use more than one coding agent, keep your tools and usage in a single flo
 
 Choose your platform on [GitHub Releases](https://github.com/HuaWorks/agent-daily-tools/releases/latest).
 
-Perch was previously called Agent Daily Tools. Earlier releases and existing shortcuts may still show the original name.
+Perch was previously called Agent Daily Tools. On the first launch after updating, Perch renames `Agent Daily Tools.app` to `Perch.app` in the system or user Applications folder, then reopens at the new path and refreshes its icon. If the name is taken or macOS prevents the rename, the app continues at its existing location.
 
 | Platform | Package and installation |
 | --- | --- |
