@@ -6,14 +6,18 @@ import Security
 import LocalAuthentication
 import SwiftUI
 import AppKit
+import ImageIO
 
 /// Mirrors quotas, today's tokens and the shortcut tools' state to an ESP32 desk display over Bluetooth LE.
 ///
 /// The display advertises one GATT service. Messages are single-line JSON written to RX
 /// (split by MTU) and answered on TX notifications:
 ///   {"cmd":"pair","code":"123456"}                      -> {"pair":"ok","key":"<hex>"}
-///   {"cmd":"snap","seq":N,"body":"<snapshot>","sig":"<hex>"} -> {"ok":N} | {"err":"auth"}
+///   {"cmd":"snap","seq":N,"body":"<snapshot>","sig":"<hex>"} -> {"ok":N} | {"ok":N,"need":["vscode"]} | {"err":"auth"}
 /// sig = HMAC-SHA256(key, "\(seq)\n\(body)"), seq is a millisecond timestamp and must increase.
+/// "need" lists tool icons the display does not have yet. Each is sent as a few messages to its 栖台 app:
+///   {"cmd":"msg","app":"qitai","seq":N,"body":"<part>","sig":"<hex>"}, sig = HMAC-SHA256(key, "\(seq)\nqitai\n\(body)")
+///   part = {"icon":"vscode","part":0,"parts":3,"data":"<base64>"}; the parts together are 48x48 straight RGBA.
 /// Tapping a tool on the display sends an unsolicited TX line:
 ///   {"open":"Codex","nonce":N,"n":K,"sig":"<hex>"}, sig = HMAC-SHA256(key, "open\nN\nK\nCodex")
 /// where N is one of our recent snap seqs and K a counter, so a recorded tap cannot be replayed.
@@ -45,6 +49,50 @@ enum DisplayLink {
         return code.map { String(format: "%02x", $0) }.joined()
     }
 
+    /// A message for one app on the display: the app id is signed too, so it cannot be redirected.
+    static func appMessage(key: Data, seq: Int64, app: String, body: String) -> [String: Any] {
+        ["cmd": "msg", "app": app, "seq": seq, "body": body, "sig": signature(key: key, seq: seq, body: "\(app)\n\(body)")]
+    }
+
+    static let iconSize = 48
+    static let iconPartBytes = 3072  // 3 parts per icon; each message stays well under the display's 8 KB line limit
+
+    /// A tool icon as the display wants it: 48x48 straight (not premultiplied) RGBA, rows top to bottom.
+    static func iconPixels(_ url: URL) -> Data? {
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+              let image = CGImageSourceCreateImageAtIndex(source, 0, nil),
+              let space = CGColorSpace(name: CGColorSpace.sRGB) else { return nil }
+        let size = iconSize
+        var pixels = [UInt8](repeating: 0, count: size * size * 4)
+        let drawn = pixels.withUnsafeMutableBytes { buffer -> Bool in
+            guard let context = CGContext(data: buffer.baseAddress, width: size, height: size, bitsPerComponent: 8,
+                                          bytesPerRow: size * 4, space: space,
+                                          bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
+            context.interpolationQuality = .high
+            context.draw(image, in: CGRect(x: 0, y: 0, width: size, height: size))
+            return true
+        }
+        guard drawn else { return nil }
+        for i in stride(from: 0, to: pixels.count, by: 4) {
+            let alpha = Int(pixels[i + 3])
+            guard alpha > 0, alpha < 255 else { continue }
+            for c in 0..<3 { pixels[i + c] = UInt8(min(255, (Int(pixels[i + c]) * 255 + alpha / 2) / alpha)) }
+        }
+        return Data(pixels)
+    }
+
+    /// The parts of one icon, ready to sign: {"icon":..,"part":..,"parts":..,"data":..}.
+    static func iconParts(name: String, pixels: Data) -> [String] {
+        let parts = (pixels.count + iconPartBytes - 1) / iconPartBytes
+        return (0..<parts).compactMap { index in
+            let chunk = pixels.subdata(in: index * iconPartBytes..<min(pixels.count, (index + 1) * iconPartBytes))
+            let part: [String: Any] = ["icon": name, "part": index, "parts": parts, "data": chunk.base64EncodedString()]
+            // Base64 is full of "/": escaped twice (body, then message) one icon grew past the 8 KB line limit.
+            guard let data = try? JSONSerialization.data(withJSONObject: part, options: .withoutEscapingSlashes) else { return nil }
+            return String(data: data, encoding: .utf8)
+        }
+    }
+
     /// Checks the signature of an "open" request from the display.
     static func openIsSigned(key: Data, nonce: Int64, counter: Int64, name: String, sig: String) -> Bool {
         guard let mac = Data(hex: sig) else { return false }
@@ -53,7 +101,7 @@ enum DisplayLink {
     }
 
     static func line(_ object: Any) -> Data? {
-        guard var data = try? JSONSerialization.data(withJSONObject: object) else { return nil }
+        guard var data = try? JSONSerialization.data(withJSONObject: object, options: .withoutEscapingSlashes) else { return nil }
         data.append(0x0A)
         return data
     }
@@ -184,6 +232,8 @@ private extension Data {
     private var appStates: [Tool: ToolActivity] = [:]
     private var pendingPush = false
     private var recentSeqs: [Int64] = []          // nonces the display may use for "open" requests
+    private var sendingIcons = false
+    private var iconsSent: Set<String> = []       // icons the display took on this connection
     private var usedOpens: Set<String> = []       // "nonce:counter" already acted on
 
     init(board: Board, defaults: UserDefaults = .standard) {
@@ -345,7 +395,7 @@ private extension Data {
 
     func push() {
         guard enabled, pairing == nil, status == .connected else { return }
-        guard !busy else { pendingPush = true; return }  // Sent once the current request finishes.
+        guard !busy, !sendingIcons else { pendingPush = true; return }  // Sent once the current request finishes.
         guard let key = pairingKey,
               let body = try? JSONSerialization.data(withJSONObject: snapshot()),
               let text = String(data: body, encoding: .utf8) else { return }
@@ -359,10 +409,33 @@ private extension Data {
             guard enabled, pairingKey == key else { return }
             if answer?["err"] as? String == "auth" { status = .rejected }
             else if answer?["ok"] != nil { lastSync = Date() }
+            if let need = answer?["need"] as? [String] { await sendIcons(need, key: key) }
             if pendingPush {
                 pendingPush = false
                 push()
             }
+        }
+    }
+
+    /// Sends the tool icons the display asked for, one signed message per part.
+    private func sendIcons(_ names: [String], key: Data) async {
+        let known = Set(Tool.allCases.map(\.iconName))
+        let wanted = names.filter { known.contains($0) && !iconsSent.contains($0) }
+        guard !wanted.isEmpty else { return }
+        sendingIcons = true
+        defer { sendingIcons = false }
+        for name in wanted {
+            guard let url = Bundle.main.url(forResource: name, withExtension: "png", subdirectory: "ToolIcons"),
+                  let pixels = DisplayLink.iconPixels(url) else { continue }
+            for body in DisplayLink.iconParts(name: name, pixels: pixels) {
+                guard enabled, pairingKey == key else { return }
+                // seq must keep increasing even if two messages go out within one millisecond
+                let seq = max(Int64(Date().timeIntervalSince1970 * 1000), (recentSeqs.last ?? 0) + 1)
+                rememberSeq(seq)
+                let answer = await request(DisplayLink.appMessage(key: key, seq: seq, app: "qitai", body: body))
+                guard answer?["ok"] != nil else { return }  // Old firmware or a failure: the display asks again later.
+            }
+            iconsSent.insert(name)
         }
     }
 
@@ -482,6 +555,7 @@ private extension Data {
     }
 
     private func reset() {
+        iconsSent.removeAll()
         peripheral = nil
         rx = nil
         inbox.removeAll()

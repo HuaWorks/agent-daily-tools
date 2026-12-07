@@ -3,14 +3,18 @@
 Same protocol as Sources/Features/Display/DisplaySync.swift. Messages are single-line JSON
 written to RX (split by MTU) and answered on TX notifications:
     {"cmd":"pair","code":"123456"}                          -> {"pair":"ok","key":"<hex>"}
-    {"cmd":"snap","seq":N,"body":"<snapshot>","sig":"<hex>"} -> {"ok":N} | {"err":"auth"}
+    {"cmd":"snap","seq":N,"body":"<snapshot>","sig":"<hex>"} -> {"ok":N} | {"ok":N,"need":["vscode"]} | {"err":"auth"}
 sig = HMAC-SHA256(key, f"{seq}\\n{body}"), seq is a millisecond timestamp and must increase.
+"need" lists tool icons the display does not have yet. Each is sent as a few messages to its 栖台 app:
+    {"cmd":"msg","app":"qitai","seq":N,"body":"<part>","sig":"<hex>"}, sig = HMAC-SHA256(key, f"{seq}\\nqitai\\n{body}")
+    part = {"icon":"vscode","part":0,"parts":3,"data":"<base64>"}; the parts together are 48x48 straight RGBA.
 Tapping a tool on the display sends an unsolicited TX line:
     {"open":"Codex","nonce":N,"n":K,"sig":"<hex>"}, sig = HMAC-SHA256(key, f"open\\n{N}\\n{K}\\nCodex")
 where N is one of our recent snap seqs and K a counter, so a recorded tap cannot be replayed.
 Bluetooth runs on its own thread and asyncio loop so the wx UI never waits on it.
 """
 import asyncio
+import base64
 import hashlib
 import hmac
 import json
@@ -18,6 +22,7 @@ import re
 import threading
 import time
 from datetime import datetime
+from pathlib import Path
 
 SERVICE = "6e1f0001-5a8c-4d3a-9b1e-3c7a2f9d4b10"
 RX = "6e1f0002-5a8c-4d3a-9b1e-3c7a2f9d4b10"
@@ -28,9 +33,15 @@ MIN_INTERVAL = 5  # seconds between sends when the data keeps changing (the pane
 
 LABELS = (("5 小时", "5h"), ("每周", "Week"), ("每天", "Day"), ("每月", "Month"), ("主额度", "Main"), ("次额度", "2nd"))
 NAMES = {"智谱 GLM Coding Plan": "Zhipu"}
-# Icon names in the firmware (main/tool_icons.cpp), same as the macOS Tool.iconName.
+# Icon names on the display, same as the macOS Tool.iconName.
 ICONS = {"Claude Code": "claude", "Codex": "codex", "DeepSeek Harness": "deepseek", "Cursor": "cursor",
          "Antigravity": "antigravity", "ZCode": "zcode", "VS Code": "vscode"}
+# The display has a black background, so it gets the dark-theme icons.
+DISPLAY_ICONS = Path(__file__).resolve().with_name("tool-icons-dark")
+if not DISPLAY_ICONS.is_dir():
+    DISPLAY_ICONS = Path(__file__).resolve().parents[1] / "shared/tool-icons/dark"
+ICON_SIZE = 48
+ICON_PART_BYTES = 3072  # 3 parts per icon; each message stays well under the display's 8 KB line limit
 
 
 def ascii_label(label):
@@ -87,6 +98,37 @@ def valid_key(value):
 
 def sign(key_hex, seq, body):
     return hmac.new(bytes.fromhex(key_hex), f"{seq}\n{body}".encode(), hashlib.sha256).hexdigest()
+
+
+def app_message(key_hex, seq, app, body):
+    """A message for one app on the display: the app id is signed too, so it cannot be redirected."""
+    return {"cmd": "msg", "app": app, "seq": seq, "body": body, "sig": sign(key_hex, seq, f"{app}\n{body}")}
+
+
+def icon_parts(name, pixels):
+    """The signed bodies for one icon: {"icon":..,"part":..,"parts":..,"data":..}."""
+    count = (len(pixels) + ICON_PART_BYTES - 1) // ICON_PART_BYTES
+    return [json.dumps({"icon": name, "part": i, "parts": count,
+                        "data": base64.b64encode(pixels[i * ICON_PART_BYTES:(i + 1) * ICON_PART_BYTES]).decode()},
+                       separators=(",", ":")) for i in range(count)]
+
+
+def icon_pixels(path):
+    """A tool icon as the display wants it: 48x48 straight (not premultiplied) RGBA, rows top to bottom."""
+    import wx  # The panel's wx.App is already running; only the image classes are used here.
+
+    image = wx.Image(str(path), wx.BITMAP_TYPE_PNG)
+    if not image.IsOk():
+        return None
+    if not image.HasAlpha():
+        image.InitAlpha()
+    image = image.Scale(ICON_SIZE, ICON_SIZE, wx.IMAGE_QUALITY_HIGH)
+    rgb, alpha = bytes(image.GetData()), bytes(image.GetAlpha())
+    pixels = bytearray(ICON_SIZE * ICON_SIZE * 4)
+    for i in range(ICON_SIZE * ICON_SIZE):
+        pixels[4 * i:4 * i + 3] = rgb[3 * i:3 * i + 3]
+        pixels[4 * i + 3] = alpha[i]
+    return bytes(pixels)
 
 
 def open_is_signed(key_hex, nonce, counter, name, sig):
@@ -336,8 +378,36 @@ class DisplaySync:
             self.last_sync = datetime.now()
             self.status = "connected"
             self.on_change()
+            if isinstance(answer.get("need"), list):
+                await self.send_icons(link, answer["need"])
             return True
         return False
+
+    def next_seq(self):
+        """A millisecond timestamp that is always larger than the last one sent."""
+        seq = max(int(time.time() * 1000), (self.recent_seqs[-1] + 1) if self.recent_seqs else 0)
+        self.recent_seqs = [*self.recent_seqs, seq][-10:]
+        self.used_opens = {used for used in self.used_opens if used[0] in self.recent_seqs}
+        return seq
+
+    async def send_icons(self, link, names):
+        """Sends the tool icons the display asked for, one signed message per part."""
+        for name in names:
+            if name not in ICONS.values() or name in link.icons_sent:
+                continue
+            link.icons_sent.add(name)  # Not asked again on this connection if the display failed.
+            try:
+                pixels = icon_pixels(DISPLAY_ICONS / f"{name}.png")
+            except Exception:
+                pixels = None
+            if not pixels:
+                continue
+            for body in icon_parts(name, pixels):
+                if not self.key:
+                    return
+                answer = await link.request(app_message(self.key, self.next_seq(), "qitai", body))
+                if not answer or "ok" not in answer:
+                    return  # Old firmware or a failure: try again on the next connection.
 
 
     def handle_open(self, request):
@@ -363,6 +433,7 @@ class Link:
         self.pending = b""
         self.replies = asyncio.Queue()
         self.sent = None
+        self.icons_sent = set()
 
     def on_notify(self, _sender, data):
         self.pending += bytes(data)

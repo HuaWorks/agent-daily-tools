@@ -55,6 +55,42 @@ class DisplaySyncTests(unittest.TestCase):
         expected = hmac.new(bytes.fromhex(key), b'1765100000000\n{"v":1}', hashlib.sha256).hexdigest()
         self.assertEqual(display_sync.sign(key, 1765100000000, body), expected)
 
+    def test_app_messages_sign_the_app_id(self):
+        key = "ab" * 32
+        message = display_sync.app_message(key, 1765100000001, "qitai", '{"icon":"x"}')
+        expected = hmac.new(bytes.fromhex(key), b'1765100000001\nqitai\n{"icon":"x"}', hashlib.sha256).hexdigest()
+        self.assertEqual(message, {"cmd": "msg", "app": "qitai", "seq": 1765100000001,
+                                   "body": '{"icon":"x"}', "sig": expected})
+
+    def test_icon_parts_rebuild_the_pixels(self):
+        pixels = bytes(range(256)) * 36  # 48 x 48 x 4
+        parts = [json.loads(body) for body in display_sync.icon_parts("vscode", pixels)]
+        self.assertEqual([(p["icon"], p["part"], p["parts"]) for p in parts],
+                         [("vscode", 0, 3), ("vscode", 1, 3), ("vscode", 2, 3)])
+        self.assertEqual(b"".join(display_sync.base64.b64decode(p["data"]) for p in parts), pixels)
+        self.assertTrue(all(len(body) < 8192 for body in display_sync.icon_parts("vscode", pixels)))
+
+    def test_requested_icons_are_sent_once_per_connection(self):
+        sync = display_sync.DisplaySync.__new__(display_sync.DisplaySync)
+        sync.key, sync.recent_seqs, sync.used_opens = "ab" * 32, [], set()
+        link = Mock(icons_sent=set(), request=AsyncMock(return_value={"ok": 1}))
+        with patch.object(display_sync, "icon_pixels", return_value=bytes(9216)):
+            asyncio.run(sync.send_icons(link, ["vscode", "not-a-tool", "vscode"]))
+            asyncio.run(sync.send_icons(link, ["vscode"]))
+        sent = [call.args[0] for call in link.request.await_args_list]
+        self.assertEqual(len(sent), 3)
+        self.assertTrue(all(m["cmd"] == "msg" and m["app"] == "qitai" for m in sent))
+        seqs = [m["seq"] for m in sent]
+        self.assertEqual(seqs, sorted(set(seqs)))  # strictly increasing
+
+    def test_icon_sending_stops_when_the_display_refuses(self):
+        sync = display_sync.DisplaySync.__new__(display_sync.DisplaySync)
+        sync.key, sync.recent_seqs, sync.used_opens = "ab" * 32, [], set()
+        link = Mock(icons_sent=set(), request=AsyncMock(return_value={"err": "app"}))
+        with patch.object(display_sync, "icon_pixels", return_value=bytes(9216)):
+            asyncio.run(sync.send_icons(link, ["vscode", "codex"]))
+        self.assertEqual(link.request.await_count, 1)
+
     def test_snapshot_lists_shortcut_tools(self):
         result = display_sync.snapshot({}, {}, [], ["Codex", "VS Code", "Claude Code"],
                                        {"VS Code": (2, "Code.exe"), "Claude Code": (1, "claude.exe")})

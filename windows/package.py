@@ -104,6 +104,8 @@ except Exception as exc:
         icons = ROOT / "shared/tool-icons"
         for icon in sorted((icons / "light").glob("*.png")):
             out.write(icon, f"runtime/tool-icons/{icon.name}")
+        for icon in sorted((icons / "dark").glob("*.png")):  # sent to the desk display (black background)
+            out.write(icon, f"runtime/tool-icons-dark/{icon.name}")
         out.write(icons / "LobeIcons-LICENSE.txt", "licenses/LobeIcons-LICENSE.txt")
         out.write(helper, "runtime/usage-core.exe")
         out.write(notices, "licenses/usage-core.txt")
