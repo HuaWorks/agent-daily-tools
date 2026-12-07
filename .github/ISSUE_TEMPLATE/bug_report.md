@@ -5,7 +5,7 @@ about: Report a reproducible problem / 报告可复现的问题
 
 ## Environment / 环境
 
-- Agent Daily Tools version / 应用版本
+- 栖台 Perch version / 应用版本
 - OS version and CPU architecture / 操作系统版本及架构
 - Installation type and affected tool or service / 安装方式及受影响的工具或服务
 

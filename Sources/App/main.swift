@@ -6,7 +6,7 @@ import Sparkle
 #endif
 
 enum DailyToolsApp {
-    static let name = "Agent Daily Tools"
+    static let name = "栖台 Perch"
 }
 
 private final class LauncherPanel: NSPanel {
@@ -73,7 +73,11 @@ private final class LauncherPanel: NSPanel {
         panel.setFrameAutosaveName("QuotaBoard")
         let restored = panel.setFrameUsingName("QuotaBoard")
         item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-        item.button?.image = NSImage(systemSymbolName: "gauge.with.dots.needle.67percent", accessibilityDescription: DailyToolsApp.name)
+        let mark = Bundle.main.image(forResource: "perch-menu")
+        mark?.size = NSSize(width: 19, height: 19)
+        mark?.isTemplate = true
+        item.button?.image = mark
+        item.button?.setAccessibilityLabel(DailyToolsApp.name)
         item.button?.toolTip = DailyToolsApp.name
         let menu = NSMenu()
         showing = menu.addItem(withTitle: "隐藏面板", action: #selector(toggle), keyEquivalent: "")

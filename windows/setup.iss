@@ -1,6 +1,7 @@
-[Setup]
+﻿[Setup]
 AppId={{38DEA17C-3672-4CC1-82AC-17D3D2561FF3}
-AppName=Agent Daily Tools
+AppName=栖台 Perch
+SetupIconFile={#Payload}\runtime\brand\perch.ico
 AppVersion={#Version}
 VersionInfoVersion={#Version}.0
 AppPublisher=HuaWorks
@@ -13,10 +14,10 @@ ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 MinVersion=10.0
 OutputDir={#Output}
-OutputBaseFilename=Agent-Daily-Tools-{#Version}-Windows-x64-Setup
+OutputBaseFilename=Perch-{#Version}-Windows-x64-Setup
 Compression=lzma2/fast
 SolidCompression=yes
-UninstallDisplayIcon={app}\Agent Daily Tools.exe
+UninstallDisplayIcon={app}\Perch.exe
 CloseApplications=yes
 RestartApplications=no
 WizardStyle=modern
@@ -24,12 +25,15 @@ WizardStyle=modern
 [Files]
 Source: "{#Payload}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
+[InstallDelete]
+Type: files; Name: "{userprograms}\Agent Daily Tools.lnk"
+
 [Icons]
-Name: "{userprograms}\Agent Daily Tools"; Filename: "{app}\Agent Daily Tools.exe"
+Name: "{userprograms}\栖台 Perch"; Filename: "{app}\Perch.exe"
 
 [Run]
-Filename: "{app}\Agent Daily Tools.exe"; Description: "Launch Agent Daily Tools"; Flags: nowait postinstall skipifsilent
-Filename: "{app}\Agent Daily Tools.exe"; Flags: nowait; Check: RestartAfterUpdate
+Filename: "{app}\Perch.exe"; Description: "启动栖台 Perch"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\Perch.exe"; Flags: nowait; Check: RestartAfterUpdate
 
 [Code]
 function RestartAfterUpdate: Boolean;

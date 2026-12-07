@@ -25,9 +25,12 @@ struct DailyToolsPanel: View {
             }
         }
         .padding(board.collapsed ? 5 : 14).frame(width: 310).fixedSize(horizontal: false, vertical: true)
-        .background(Color(red: 0.095, green: 0.11, blue: 0.125))
+        .background(LinearGradient(colors: [Color(red: 0.105, green: 0.18, blue: 0.16),
+                                             Color(red: 0.075, green: 0.11, blue: 0.105)],
+                                   startPoint: .topLeading, endPoint: .bottomTrailing))
         .clipShape(RoundedRectangle(cornerRadius: 16))
-        .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(.white.opacity(0.13)).allowsHitTesting(false))
+        .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(Color(red: 0.72, green: 0.87, blue: 0.78).opacity(0.22)).allowsHitTesting(false))
+        .tint(Color(red: 0.64, green: 0.89, blue: 0.77))
         .environment(\.colorScheme, .dark)
     }
 
@@ -39,8 +42,10 @@ struct DailyToolsPanel: View {
 
     private var header: some View {
         HStack(spacing: 5) {
-            Text(DailyToolsApp.name)
-                .font(.system(size: 16, weight: .semibold))
+            HStack(spacing: 5) {
+                Image("perch").resizable().frame(width: 22, height: 22).accessibilityHidden(true)
+                Text(DailyToolsApp.name).font(.system(size: 14, weight: .semibold)).lineLimit(1)
+            }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .frame(height: 24)
                 .overlay(DragArea())

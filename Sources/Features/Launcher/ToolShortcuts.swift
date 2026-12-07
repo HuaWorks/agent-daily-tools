@@ -92,7 +92,7 @@ final class ToolShortcutButton: NSButton, NSDraggingSource {
         guard showsLaunchIndicator else { return }
         let bar = NSRect(x: bounds.midX - 9, y: isFlipped ? bounds.maxY - 5 : bounds.minY + 2,
                          width: 18, height: 3)
-        NSColor(srgbRed: 0.49, green: 0.85, blue: 1, alpha: 1).setFill()
+        NSColor(srgbRed: 0.59, green: 0.88, blue: 0.76, alpha: 1).setFill()
         NSBezierPath(roundedRect: bar, xRadius: 1.5, yRadius: 1.5).fill()
     }
 }
@@ -284,7 +284,7 @@ struct ToolShortcuts: NSViewRepresentable {
             button.showsLaunchIndicator = launched
             button.layer?.borderWidth = launched ? 0 : 1
             button.layer?.backgroundColor = launched
-                ? NSColor(srgbRed: 0.14, green: 0.31, blue: 0.42, alpha: 1).cgColor
+                ? NSColor(srgbRed: 0.14, green: 0.34, blue: 0.28, alpha: 1).cgColor
                 : NSColor.clear.cgColor
             let icon = launched ? activeIcons[tool] : inactiveIcons[tool]
             button.image = icon?.copy() as? NSImage

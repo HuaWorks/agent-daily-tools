@@ -55,7 +55,7 @@ def validate_version(version):
 
 
 def setup_name(version):
-    return f"Agent-Daily-Tools-{validate_version(version)}-Windows-x64-Setup.exe"
+    return f"Perch-{validate_version(version)}-Windows-x64-Setup.exe"
 
 
 def build_setup(version, key, output):
@@ -84,9 +84,9 @@ def write_feed(version, file, signature, base_url, arguments=INSTALL_ARGS):
         raise ValueError("Invalid EdDSA signature")
     channel = ET.Element("rss", version="2.0")
     rss = ET.SubElement(channel, "channel")
-    ET.SubElement(rss, "title").text = "Agent Daily Tools for Windows"
+    ET.SubElement(rss, "title").text = "Perch for Windows"
     item = ET.SubElement(rss, "item")
-    ET.SubElement(item, "title").text = f"Agent Daily Tools {version}"
+    ET.SubElement(item, "title").text = f"Perch {version}"
     ET.SubElement(item, f"{{{NS}}}version").text = version
     ET.SubElement(item, "enclosure", {
         "url":base_url + "/" + file.name, "length":str(file.stat().st_size), "type":"application/octet-stream",

@@ -2,7 +2,7 @@
 set -eu
 cd "${0:A:h}"
 
-app="build/Agent Daily Tools.app"
+app="build/Perch.app"
 bundle="$app/Contents"
 architectures=("$(uname -m)")
 if [[ ${DAILYTOOLS_UNIVERSAL:-0} == 1 ]]; then
@@ -42,6 +42,7 @@ lipo -create "${helpers[@]}" -output "$bundle/MacOS/usage-core"
 cp build/usage-core-LICENSE.txt "$bundle/Resources/usage-core-LICENSE.txt"
 rm -f "$bundle/Resources/zstd-LICENSE.txt"
 cp LICENSE "$bundle/Resources/LICENSE.txt"
+cp shared/brand/perch.icns shared/brand/perch-menu.png shared/brand/perch.png "$bundle/Resources/"
 mkdir -p "$bundle/Resources/ToolIcons"
 cp shared/tool-icons/dark/*.png "$bundle/Resources/ToolIcons/"
 cp shared/tool-icons/LobeIcons-LICENSE.txt "$bundle/Resources/"

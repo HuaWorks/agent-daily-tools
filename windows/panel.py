@@ -17,15 +17,20 @@ from usage import SERVICES, compact, read_report
 DEFAULT_QUOTA_SERVICES = (*SERVICES[:-1], "Antigravity")
 QUOTA_SERVICES = (*DEFAULT_QUOTA_SERVICES, "智谱 GLM Coding Plan", "MiMo")
 
-TITLE = "Agent Daily Tools"
+TITLE = "栖台 Perch"
 # Stable WM_COMMAND ID shared by the running frame and a second launch.
 RESTORE_PANEL_COMMAND = 16001
-DATA = Path(os.environ["LOCALAPPDATA"]) / TITLE
+# Existing installations keep their usage history and panel settings here across renames.
+DATA = Path(os.environ["LOCALAPPDATA"]) / "Agent Daily Tools"
 DB = DATA / "usage.sqlite3"
 PREFS = DATA / "panel.json"
 TOOL_ICONS = Path(__file__).resolve().with_name("tool-icons")
 if not TOOL_ICONS.is_dir():
     TOOL_ICONS = Path(__file__).resolve().parents[1] / "shared/tool-icons/light"
+
+BRAND_ICON = Path(__file__).resolve().with_name("brand") / "perch.ico"
+if not BRAND_ICON.is_file():
+    BRAND_ICON = Path(__file__).resolve().parents[1] / "shared/brand/perch.ico"
 
 TOOL_ICON_NAMES = {
     "Claude Code": "claude", "Codex": "codex", "DeepSeek Harness": "deepseek",
@@ -169,7 +174,7 @@ class Tray(wx.adv.TaskBarIcon):
     def __init__(self, frame):
         super().__init__()
         self.frame = frame
-        self.SetIcon(frame.GetIcon(), TITLE)
+        self.SetIcon(wx.Icon(str(BRAND_ICON), wx.BITMAP_TYPE_ICO, 16, 16), TITLE)
         self.Bind(wx.adv.EVT_TASKBAR_LEFT_UP, lambda _: frame.restore())
 
     def CreatePopupMenu(self):
@@ -249,8 +254,9 @@ class Board(wx.Frame):
             on_open=lambda name: wx.CallAfter(self.open_from_display, name))
         if not offline and self.prefs.get("displaySync"):
             self.display.set_enabled(True)
-        self.SetIcon(wx.ArtProvider.GetIcon(wx.ART_REPORT_VIEW, wx.ART_FRAME_ICON, (32, 32)))
+        self.SetIcons(wx.IconBundle(str(BRAND_ICON), wx.BITMAP_TYPE_ICO))
         panel = self.panel = wx.Panel(self)
+        panel.SetBackgroundColour("#edf3ef")
         layout = wx.BoxSizer(wx.VERTICAL)
         toolbar = wx.BoxSizer(wx.HORIZONTAL)
         self.drag_area = wx.Window(panel, style=wx.BORDER_NONE)
@@ -292,6 +298,7 @@ class Board(wx.Frame):
         toolbar.Add(self.expand, 0, wx.ALIGN_CENTER_VERTICAL | wx.LEFT, self.FromDIP(4))
         layout.Add(toolbar, 0, wx.EXPAND | wx.ALL, self.FromDIP(5))
         self.card_area = wx.ScrolledWindow(panel, style=wx.VSCROLL)
+        self.card_area.SetBackgroundColour("#edf3ef")
         self.card_area.SetScrollRate(0, self.FromDIP(12))
         self.card_views = {}
         self.pressed_card = None
@@ -574,27 +581,32 @@ class Board(wx.Frame):
                 bucket = self.report.get("days", {}).get(today, {}).get(name, {})
                 rows = bucket.get("models", [])
                 card = wx.Panel(self.card_area)
+                card.SetBackgroundColour("#fbfdfb")
                 self.card_views[name] = card
                 content = wx.BoxSizer(wx.VERTICAL)
                 line = wx.BoxSizer(wx.HORIZONTAL)
                 title = wx.StaticText(card, label=name)
                 title.SetFont(title.GetFont().Bold())
+                title.SetForegroundColour("#183d34")
                 line.Add(title, 1, wx.ALIGN_CENTER_VERTICAL)
                 summary = "今日 " + compact(bucket.get("total", 0)) + " Token"
                 if name in self.jobs:
                     summary = "更新中…  " + summary
                 tokens = wx.StaticText(card, label=summary)
+                tokens.SetForegroundColour("#386a5b")
                 line.Add(tokens, 0, wx.ALIGN_CENTER_VERTICAL)
                 content.Add(line, 0, wx.EXPAND | wx.TOP, 4)
                 text = self.quotas.get(name, "正在查询…")
                 if rows:
                     text += "\n" + "  ·  ".join(f"{r['model']}  {compact(r['total'])}" for r in rows)
                 detail = wx.StaticText(card, label=text)
+                detail.SetForegroundColour("#374b44")
                 detail.Wrap(self.FromDIP(360))
                 content.Add(detail, 0, wx.EXPAND | wx.TOP | wx.BOTTOM, 4)
-                content.Add(wx.StaticLine(card), 0, wx.EXPAND | wx.TOP, 3)
-                card.SetSizer(content)
-                self.cards.Add(card, 0, wx.EXPAND)
+                inset = wx.BoxSizer(wx.VERTICAL)
+                inset.Add(content, 0, wx.EXPAND | wx.LEFT | wx.RIGHT, self.FromDIP(9))
+                card.SetSizer(inset)
+                self.cards.Add(card, 0, wx.EXPAND | wx.BOTTOM, self.FromDIP(5))
                 for control in (card, title, tokens, detail):
                     control.SetToolTip("单击刷新额度与今日 Token，拖动排序，右键管理")
                     control.Bind(wx.EVT_LEFT_DOWN, lambda _, n=name: self.press_card(n))
@@ -750,7 +762,7 @@ class Board(wx.Frame):
     def paint_tool_states(self):
         for name, control in self.tools.items():
             active = self.running_tools.get(name)
-            color = "#80cfb5" if active else "#d6d8db"
+            color = "#99dcc2" if active else "#dce4df"
             control.SetBackgroundColour(color)
             hint = " · 点击切换" if self.small else " · 拖动排序，右键管理"
             control.SetToolTip(name + (" · 已启动" if active else " · 未找到已打开的窗口") + hint)

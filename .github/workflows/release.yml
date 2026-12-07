@@ -96,8 +96,8 @@ jobs:
       - name: Prepare Windows release asset
         working-directory: build/windows-release
         run: |
-          name="Agent-Daily-Tools-$DAILYTOOLS_VERSION-Windows-x64.zip"
-          mv Agent-Daily-Tools-Windows-x64.zip "$name"
+          name="Perch-$DAILYTOOLS_VERSION-Windows-x64.zip"
+          mv Perch-Windows-x64.zip "$name"
           shasum -a 256 "$name" > "$name.sha256"
       - uses: actions/download-artifact@v4
         with:

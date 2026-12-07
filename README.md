@@ -1,4 +1,6 @@
-# Agent Daily Tools
+<img src="shared/brand/perch.png" alt="" width="72" height="72">
+
+# 栖台 Perch
 
 **A desktop panel for macOS and Windows for switching AI coding tools, checking account limits, and seeing today's token usage.**
 
@@ -10,10 +12,12 @@ If you use more than one coding agent, keep your tools and usage in a single flo
 
 Choose your platform on [GitHub Releases](https://github.com/HuaWorks/agent-daily-tools/releases/latest).
 
+Perch was previously called Agent Daily Tools. Earlier releases and existing shortcuts may still show the original name.
+
 | Platform | Package and installation |
 | --- | --- |
 | macOS 13+ (Apple Silicon and Intel) | Open the universal `.dmg`, drag the app to Applications, and launch it. |
-| Windows 10/11 x64 (preview) | Run `-Setup.exe` for a per-user install, or extract the entire portable `.zip` and open `Agent Daily Tools.exe`. |
+| Windows 10/11 x64 (preview) | Run `-Setup.exe` for a per-user install, or extract the entire portable `.zip` and open `Perch.exe`. |
 
 Reopen the panel from the menu bar or system tray. Select a tool icon to open or focus the app, or choose **统计** to explore token history. The interface is in Simplified Chinese.
 
@@ -43,7 +47,7 @@ In the expanded panel, click a card to refresh its quota and sync today’s loca
 ## Troubleshooting
 
 - **A card reports an expired login or missing key.** Sign in again in the original tool or update the service key, then refresh. On Windows, quit the app from the tray and reopen it after changing environment variables.
-- **macOS asks for display-sync access again.** Open **屏幕同步** and choose **恢复同步…** to authorize an existing pairing. If Bluetooth access was denied, enable Agent Daily Tools in System Settings → Privacy & Security → Bluetooth. Use a consistent signing identity and app location across builds so macOS can recognize the app after updates.
+- **macOS asks for display-sync access again.** Open **屏幕同步** and choose **恢复同步…** to authorize an existing pairing. If Bluetooth access was denied, enable 栖台 Perch in System Settings → Privacy & Security → Bluetooth. Use a consistent signing identity and app location across builds so macOS can recognize the app after updates.
 - **Windows display sync is paused.** Open **屏幕同步** in the tray. If access was blocked, restore Bluetooth or credential access and choose **恢复同步…**. Choose **配对屏幕…** if the pairing is missing or expired.
 - **A Windows shortcut does not open the tool.** Right-click the shortcut and select the installed `.exe`.
 - **Some sessions are missing from statistics.** Totals depend on readable local records. The initial import covers available records from the last 30 days. Windows reads native Windows client data. WSL sessions require separate handling.

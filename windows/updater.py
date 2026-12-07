@@ -31,7 +31,8 @@ class Updater:
             fn.argtypes, fn.restype = args, result
             return fn
 
-        bind("set_app_details", None, wide, wide, wide)("HuaWorks", "Agent Daily Tools", details["version"])
+        bind("set_app_details", None, wide, wide, wide)("HuaWorks", "Perch", details["version"])
+        bind("set_registry_path", None, string)(br"Software\HuaWorks\Agent Daily Tools\WinSparkle")
         bind("set_appcast_url", None, string)(feed.encode("ascii"))
         if not bind("set_eddsa_public_key", integer, string)(details["public_key"].encode("ascii")):
             raise ValueError("Windows 更新公钥无效")

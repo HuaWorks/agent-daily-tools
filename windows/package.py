@@ -10,7 +10,7 @@ from zipfile import ZipFile, ZIP_DEFLATED
 
 ROOT = Path(__file__).resolve().parents[1]
 CACHE = ROOT / "build/windows-input"
-OUTPUT = ROOT / "build/Agent-Daily-Tools-Windows-x64.zip"
+OUTPUT = ROOT / "build/Perch-Windows-x64.zip"
 PYTHON = "python-3.14.10-embed-amd64.zip"
 FILES = {
     PYTHON: "90905e64a840557d8c1bc4f5b74db3d7ee85e3ffb217611cac1c7813acea4159",
@@ -54,6 +54,14 @@ def fetch(name, digest):
 
 def build():
     CACHE.mkdir(parents=True, exist_ok=True)
+    # Build-time only. The desktop app does not import or ship pefile.
+    resource_tool = fetch("pefile-2024.8.26-py3-none-any.whl",
+                          "76f8b485dcd3b1bb8166f1128d395fa3d87af26360c2358fb75b80019b957c6f")
+    sys.path.insert(0, str(resource_tool))
+    import pefile
+    from launcher_icon import apply_icon
+
+    brand = ROOT / "shared/brand"
     archives = [fetch(name, digest) for name, digest in FILES.items()]
     helper = ROOT / "build/windows-core/usage-core.exe"
     notices = helper.with_name("usage-core-LICENSE.txt")
@@ -64,7 +72,7 @@ def build():
         for path in archives:
             with ZipFile(path) as src:
                 if path.name.startswith("distlib-"):
-                    launcher = src.read("distlib/w64.exe")
+                    launcher = apply_icon(src.read("distlib/w64.exe"), (brand / "perch.ico").read_bytes(), pefile)
                     payload = io.BytesIO()
                     with ZipFile(payload, "w") as app:
                         app.writestr("__main__.py", """import sys
@@ -74,10 +82,10 @@ try:
 except Exception as exc:
     if "--smoke" not in sys.argv:
         import ctypes
-        ctypes.windll.user32.MessageBoxW(None, str(exc), "Agent Daily Tools", 16)
+        ctypes.windll.user32.MessageBoxW(None, str(exc), "栖台 Perch", 16)
     raise
 """)
-                    out.writestr("Agent Daily Tools.exe", launcher + b"#!<launcher_dir>\\runtime\\pythonw.exe\n" + payload.getvalue())
+                    out.writestr("Perch.exe", launcher + b"#!<launcher_dir>\\runtime\\pythonw.exe\n" + payload.getvalue())
                     out.write(ROOT / "windows/launcher-LICENSE.txt", "licenses/launcher.txt")
                     out.writestr("licenses/distlib.txt", src.read("distlib-0.4.0.dist-info/LICENSE.txt"))
                     continue
@@ -92,6 +100,7 @@ except Exception as exc:
         out.writestr("runtime/python314._pth", "python314.zip\n.\n")
         for name in ("panel", "usage", "quota", "provider_keys", "launcher", "updater", "display_sync"):
             out.write(ROOT / f"windows/{name}.py", f"runtime/{name}.py")
+        out.write(brand / "perch.ico", "runtime/brand/perch.ico")
         icons = ROOT / "shared/tool-icons"
         for icon in sorted((icons / "light").glob("*.png")):
             out.write(icon, f"runtime/tool-icons/{icon.name}")

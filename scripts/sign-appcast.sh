@@ -7,7 +7,7 @@ cd "$(dirname "$0")/.."
 : "${DAILYTOOLS_VERSION:?Missing release version}"
 key=$SPARKLE_PRIVATE_KEY
 unset SPARKLE_PRIVATE_KEY
-archive="Agent-Daily-Tools-$DAILYTOOLS_VERSION.dmg"
+archive="Perch-$DAILYTOOLS_VERSION.dmg"
 url="https://github.com/HuaWorks/agent-daily-tools/releases/download/v$DAILYTOOLS_VERSION/$archive"
 printf '%s' "$key" | "$DAILYTOOLS_SPARKLE_DIR/bin/generate_appcast" --ed-key-file - \
     --download-url-prefix "${url%/*}/" --maximum-deltas 0 build/release

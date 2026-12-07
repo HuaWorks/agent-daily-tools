@@ -1,4 +1,4 @@
-# Contributing to Agent Daily Tools
+# Contributing to 栖台 Perch
 
 Bug reports, feature suggestions, documentation fixes, and pull requests are welcome. 可以用中文或英文提 Issue 和 PR。
 
@@ -19,7 +19,7 @@ On macOS, run:
 
 ```sh
 ./build.sh
-open "build/Agent Daily Tools.app"
+open "build/Perch.app"
 ```
 
 On Windows x64, run:
@@ -28,7 +28,7 @@ On Windows x64, run:
 python windows/package.py
 ```
 
-Extract `build/Agent-Daily-Tools-Windows-x64.zip` and open `Agent Daily Tools.exe` to test the packaged app.
+Extract `build/Perch-Windows-x64.zip` and open `Perch.exe` to test the packaged app.
 
 ## Verify a change
 

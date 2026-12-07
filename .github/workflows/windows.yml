@@ -32,11 +32,11 @@ jobs:
         shell: pwsh
         run: |
           $target = Join-Path $env:RUNNER_TEMP '便携版 Daily Tools'
-          Expand-Archive 'build/Agent-Daily-Tools-Windows-x64.zip' $target
+          Expand-Archive 'build/Perch-Windows-x64.zip' $target
           $env:LOCALAPPDATA = Join-Path $env:RUNNER_TEMP 'Daily Tools Smoke Data'
           python scripts/check-packaged-usage.py $target
           if ($LASTEXITCODE -ne 0) { throw "Packaged usage tests failed" }
-          $process = Start-Process (Join-Path $target 'Agent Daily Tools.exe') -ArgumentList '--smoke' -PassThru
+          $process = Start-Process (Join-Path $target 'Perch.exe') -ArgumentList '--smoke' -PassThru
           if (!$process.WaitForExit(30000)) { $process.Kill(); throw 'UI smoke test timed out' }
           if ($process.ExitCode -ne 0) {
             & (Join-Path $target 'runtime/python.exe') -c 'import panel; panel.main(smoke=True)'
@@ -50,5 +50,5 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: agent-daily-tools-windows-x64
-          path: build/Agent-Daily-Tools-Windows-x64.zip
+          path: build/Perch-Windows-x64.zip
           if-no-files-found: error

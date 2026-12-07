@@ -129,7 +129,7 @@ enum DisplayKey {
         switch code {
         case errSecUserCanceled: reason = "已取消钥匙串授权"
         case errSecAuthFailed, errSecInteractionNotAllowed:
-            reason = "请先解锁登录钥匙串，并允许 Agent Daily Tools 更新配对密钥"
+            reason = "请先解锁登录钥匙串，并允许栖台 Perch 更新配对密钥"
         default: reason = SecCopyErrorMessageString(code, nil) as String? ?? "钥匙串写入失败"
         }
         return "屏幕已配对，密钥尚未保存。\(reason)（\(code)）。请在退出应用前点「恢复同步」重试。"

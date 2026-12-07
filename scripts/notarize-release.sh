@@ -37,7 +37,7 @@ DAILYTOOLS_SIGNING_IDENTITY=$(security find-identity -v -p codesigning "$keychai
 : "${DAILYTOOLS_SIGNING_IDENTITY:?No matching Developer ID Application identity}"
 
 ./build.sh
-name="Agent-Daily-Tools-$DAILYTOOLS_VERSION.dmg"
+name="Perch-$DAILYTOOLS_VERSION.dmg"
 dmg="build/release/$name"
 ./scripts/package-dmg.sh "$dmg"
 codesign --force --sign "$DAILYTOOLS_SIGNING_IDENTITY" --timestamp "$dmg"

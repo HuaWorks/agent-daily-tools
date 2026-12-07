@@ -32,7 +32,8 @@ flash = api(u, "FlashWindow", w.BOOL, w.HWND, w.BOOL)
 
 def restore_panel(title, command):
     find = api(u, "FindWindowW", w.HWND, w.LPCWSTR, w.LPCWSTR)
-    hwnd = find(None, title)
+    # A portable copy may be launched while a pre-rename panel still owns the instance lock.
+    hwnd = find(None, title) or find(None, "Agent Daily Tools")
     if not hwnd:
         return
     pid = w.DWORD()

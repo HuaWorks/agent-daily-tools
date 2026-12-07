@@ -90,7 +90,7 @@ finally:
             with sqlite3.connect(data / "usage.sqlite3") as db:
                 assert db.execute("SELECT value FROM upgrade_fixture").fetchone() == (1729,)
             db.close()
-            subprocess.run([install / "Agent Daily Tools.exe", "--smoke"], check=True, timeout=60)
+            subprocess.run([install / "Perch.exe", "--smoke"], check=True, timeout=60)
         finally:
             server.shutdown()
             server.server_close()
